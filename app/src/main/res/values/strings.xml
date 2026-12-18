@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kizuna</string>
+    <string name="accessibility_service_label">Kizuna 远程控制</string>
+    <string name="accessibility_service_description">允许已配对的电脑在局域网中点击、滑动、返回和输入文字，用于远程控制本机屏幕。服务不会上传界面内容。</string>
+</resources>

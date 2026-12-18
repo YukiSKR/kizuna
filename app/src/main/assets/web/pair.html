@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f6fb">
+  <title>配对访问 · Kizuna</title>
+  <link rel="icon" href="/favicon.ico">
+  <style>
+    :root {
+      --bg: #f4f6fb;
+      --card: #ffffff;
+      --text: #16213e;
+      --muted: #7a869a;
+      --accent: #2f6bff;
+      --accent-soft: #eaf1ff;
+      --border: #dce3f0;
+      --danger: #e5484d;
+    }
+    * { box-sizing: border-box; }
+    html, body { min-height: 100%; }
+    body {
+      margin: 0;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 12% 8%, rgba(47, 107, 255, .10), transparent 28rem),
+        radial-gradient(circle at 88% 92%, rgba(139, 108, 255, .12), transparent 30rem),
+        var(--bg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 28px 18px;
+    }
+    .wrap { width: min(460px, 100%); }
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-bottom: 20px;
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: -.02em;
+    }
+    .brand-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 14px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(135deg, #8b6cff, #3b82f6);
+      box-shadow: 0 10px 24px rgba(47, 107, 255, .22);
+    }
+    .brand-icon svg { width: 24px; height: 24px; display: block; }
+    .card {
+      background: var(--card);
+      border: 1px solid rgba(220, 227, 240, .8);
+      border-radius: 26px;
+      padding: 34px 30px 28px;
+      box-shadow: 0 24px 60px rgba(22, 33, 62, .10), 0 2px 8px rgba(22, 33, 62, .04);
+    }
+    .lock {
+      width: 64px;
+      height: 64px;
+      border-radius: 22px;
+      margin: 0 auto 20px;
+      display: grid;
+      place-items: center;
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .lock svg { width: 30px; height: 30px; display: block; }
+    h1 {
+      text-align: center;
+      font-size: 24px;
+      line-height: 1.25;
+      margin: 0 0 10px;
+      letter-spacing: -.02em;
+    }
+    .desc {
+      text-align: center;
+      color: #66728a;
+      font-size: 14px;
+      line-height: 1.7;
+      margin: 0 auto 24px;
+      max-width: 340px;
+    }
+    .field-label {
+      display: block;
+      font-size: 13px;
+      font-weight: 700;
+      color: #4a5670;
+      margin-bottom: 9px;
+    }
+    .code-input {
+      width: 100%;
+      height: 62px;
+      border: 1.5px solid var(--border);
+      border-radius: 16px;
+      background: #fbfcff;
+      color: var(--text);
+      text-align: center;
+      font: 700 30px/1 "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      letter-spacing: .32em;
+      text-indent: .32em;
+      outline: none;
+      transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
+    }
+    .code-input::placeholder { color: #c3ccdc; font-size: 26px; letter-spacing: .26em; }
+    .code-input:focus {
+      border-color: var(--accent);
+      background: #fff;
+      box-shadow: 0 0 0 4px rgba(47, 107, 255, .12);
+    }
+    .submit {
+      width: 100%;
+      height: 52px;
+      margin-top: 16px;
+      border: 0;
+      border-radius: 14px;
+      color: #fff;
+      background: var(--accent);
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform .12s ease, filter .18s ease, opacity .18s ease;
+      box-shadow: 0 10px 22px rgba(47, 107, 255, .22);
+    }
+    .submit:hover:not(:disabled) { filter: brightness(1.04); }
+    .submit:active:not(:disabled) { transform: translateY(1px); }
+    .submit:disabled { opacity: .42; cursor: not-allowed; box-shadow: none; }
+    .error {
+      margin-top: 14px;
+      padding: 11px 13px;
+      border-radius: 12px;
+      color: var(--danger);
+      background: #fff1f2;
+      font-size: 13px;
+      line-height: 1.55;
+      display: none;
+    }
+    .error.show { display: block; }
+    .refresh-row {
+      margin-top: 12px;
+      text-align: center;
+      display: none;
+    }
+    .refresh-row.show { display: block; }
+    .refresh-btn {
+      border: 0;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-radius: 11px;
+      padding: 9px 16px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .steps {
+      margin: 24px 0 0;
+      padding: 20px 0 0;
+      border-top: 1px solid #edf1f8;
+      display: grid;
+      gap: 12px;
+    }
+    .step {
+      display: flex;
+      gap: 11px;
+      align-items: flex-start;
+      color: #5c6780;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .step-num {
+      flex: 0 0 22px;
+      height: 22px;
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      color: var(--accent);
+      background: var(--accent-soft);
+      font-size: 11px;
+      font-weight: 800;
+    }
+    .foot {
+      text-align: center;
+      color: #9aa5b8;
+      font-size: 12px;
+      margin-top: 18px;
+      line-height: 1.6;
+    }
+    @media (max-width: 420px) {
+      body { align-items: flex-start; padding-top: 38px; }
+      .card { padding: 28px 20px 22px; border-radius: 22px; }
+      h1 { font-size: 22px; }
+      .code-input { height: 58px; font-size: 27px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none">
+          <path d="M6 4.5h2.8v5.2L14.5 4.5h3.4L11.6 12l6.5 7.5h-3.5l-5.8-6.8v6.8H6z" fill="#fff"/>
+        </svg>
+      </span>
+      <span>Kizuna</span>
+    </div>
+
+    <section class="card" aria-labelledby="pairTitle">
+      <div class="lock" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4.5" y="10" width="15" height="10.5" rx="3"/>
+          <path d="M8 10V7.5a4 4 0 0 1 8 0V10"/>
+          <circle cx="12" cy="15.2" r="1.1" fill="currentColor" stroke="none"/>
+        </svg>
+      </div>
+      <h1 id="pairTitle">允许这台电脑访问？</h1>
+      <p class="desc">首次连接需要输入手机屏幕上显示的 6 位配对码。配对成功后，这台浏览器可以长期访问，无需重复输入。</p>
+
+      <form id="pairForm" novalidate>
+        <label class="field-label" for="pairCode">6 位配对码</label>
+        <input class="code-input" id="pairCode" name="code" type="text" inputmode="numeric" pattern="[0-9]*"
+               maxlength="6" autocomplete="one-time-code" placeholder="000000" aria-describedby="pairError" autofocus>
+        <button class="submit" id="pairBtn" type="submit" disabled>确认配对</button>
+        <div class="error" id="pairError" role="alert" aria-live="polite"></div>
+        <div class="refresh-row" id="pairRefreshRow">
+          <button class="refresh-btn" id="pairRefreshBtn" type="button">刷新配对码</button>
+        </div>
+      </form>
+
+      <div class="steps">
+        <div class="step"><span class="step-num">1</span><span>拿起手机，查看 Kizuna 的通知，或打开应用查看弹出的配对码。</span></div>
+        <div class="step"><span class="step-num">2</span><span>在电脑上输入 6 位数字，配对码 5 分钟内有效。</span></div>
+        <div class="step"><span class="step-num">3</span><span>配对成功后浏览器会记住这台设备，下次打开直接进入媒体页面。</span></div>
+      </div>
+    </section>
+
+    <div class="foot">只在当前局域网内有效 · 请勿把配对码告诉陌生人</div>
+  </main>
+
+  <script>
+    (function () {
+      var form = document.getElementById('pairForm');
+      var input = document.getElementById('pairCode');
+      var button = document.getElementById('pairBtn');
+      var errorEl = document.getElementById('pairError');
+      var refreshRow = document.getElementById('pairRefreshRow');
+      var refreshBtn = document.getElementById('pairRefreshBtn');
+      var busy = false;
+
+      function showError(message, canRefresh) {
+        errorEl.textContent = message || '配对失败，请重试';
+        errorEl.classList.add('show');
+        refreshRow.classList.toggle('show', !!canRefresh);
+      }
+
+      function clearError() {
+        errorEl.classList.remove('show');
+        refreshRow.classList.remove('show');
+      }
+
+      function updateButton() {
+        button.disabled = busy || input.value.length !== 6;
+      }
+
+      input.addEventListener('input', function () {
+        var digits = input.value.replace(/\D+/g, '').slice(0, 6);
+        if (digits !== input.value) input.value = digits;
+        clearError();
+        updateButton();
+      });
+
+      input.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+          form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event('submit', {cancelable: true}));
+        }
+      });
+
+      refreshBtn.addEventListener('click', function () {
+        window.location.reload();
+      });
+
+      form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        if (busy) return;
+        if (!/^\d{6}$/.test(input.value)) {
+          showError('请输入 6 位数字配对码', false);
+          return;
+        }
+        busy = true;
+        button.disabled = true;
+        button.textContent = '正在验证…';
+        clearError();
+        fetch('/api/pair', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({code: input.value})
+        }).then(function (res) {
+          return res.text().then(function (text) {
+            var data = {};
+            try { data = JSON.parse(text); } catch (e) {}
+            return {ok: res.ok, status: res.status, data: data};
+          });
+        }).then(function (r) {
+          if (r.ok && r.data && r.data.ok) {
+            button.disabled = true;
+            button.textContent = '配对成功，正在进入…';
+            window.location.replace('/');
+            return;
+          }
+          busy = false;
+          button.textContent = '确认配对';
+          updateButton();
+          var remaining = typeof r.data.attemptsRemaining === 'number' ? r.data.attemptsRemaining : null;
+          var message = r.data.error || ('配对失败（HTTP ' + r.status + '）');
+          if (remaining !== null && remaining > 0) message += '，还可尝试 ' + remaining + ' 次';
+          showError(message, !!r.data.need_refresh);
+          input.select();
+        }).catch(function () {
+          busy = false;
+          button.textContent = '确认配对';
+          updateButton();
+          showError('无法连接手机，请确认仍在同一 Wi-Fi，然后重试', true);
+        });
+      });
+
+      updateButton();
+    })();
+  </script>
+</body>
+</html>
