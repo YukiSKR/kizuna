@@ -1,6 +1,7 @@
 package com.yume.kizuna;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -33,11 +34,14 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -68,6 +72,9 @@ public class MainActivity extends Activity implements ServerManager.Listener {
     private static final int REQ_CHAT_FILE = 102;
     private static final String PREFS = "Kizuna";
     private static final String KEY_GUIDE_SEEN = "guide_seen";
+    private static final String KEY_DARK_THEME = "dark_theme";
+    private static final String KEY_LANGUAGE = "language";
+    private static final String KEY_REOPEN_SETTINGS = "reopen_settings";
 
     private static final String PERM_READ_MEDIA_IMAGES = "android.permission.READ_MEDIA_IMAGES";
     private static final String PERM_READ_MEDIA_VIDEO = "android.permission.READ_MEDIA_VIDEO";
@@ -76,16 +83,26 @@ public class MainActivity extends Activity implements ServerManager.Listener {
             "android.permission.READ_MEDIA_VISUAL_USER_SELECTED";
     private static final String PERM_POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS";
 
-    private static final int COLOR_BG = 0xFFF4F6FB;
-    private static final int COLOR_CARD = 0xFFFFFFFF;
-    private static final int COLOR_TEXT = 0xFF16213E;
-    private static final int COLOR_MUTED = 0xFF7A869A;
-    private static final int COLOR_ACCENT = 0xFF2F6BFF;
-    private static final int COLOR_ACCENT_SOFT = 0xFFEAF1FF;
-    private static final int COLOR_SUCCESS = 0xFF16A36A;
-    private static final int COLOR_DANGER = 0xFFE5484D;
-    private static final int COLOR_BORDER = 0xFFDCE3F0;
-    private static final int COLOR_DARK_BTN = 0xFF16213E;
+    private int COLOR_BG = 0xFFF4F6FB;
+    private int COLOR_CARD = 0xFFFFFFFF;
+    private int COLOR_TEXT = 0xFF16213E;
+    private int COLOR_MUTED = 0xFF7A869A;
+    private int COLOR_ACCENT = 0xFF2F6BFF;
+    private int COLOR_ACCENT_SOFT = 0xFFEAF1FF;
+    private int COLOR_SUCCESS = 0xFF16A36A;
+    private int COLOR_DANGER = 0xFFE5484D;
+    private int COLOR_BORDER = 0xFFDCE3F0;
+    private int COLOR_DARK_BTN = 0xFF16213E;
+    private int COLOR_HINT = 0xFFA7B1C2;
+    private int COLOR_INPUT = 0xFFF7F9FD;
+    private int COLOR_BODY = 0xFF4A5670;
+    private int COLOR_WARN_BG = 0xFFFFF6E3;
+    private int COLOR_WARN_TITLE = 0xFF8A5300;
+    private int COLOR_WARN_TEXT = 0xFF7A6230;
+    private int COLOR_OFFLINE = 0xFFC3CBD9;
+    private int COLOR_DIVIDER = 0xFFD6DEEC;
+    private boolean darkTheme = false;
+    private String appLanguage = "zh-CN";
 
     private TextView statusText;
     private TextView portText;
@@ -105,6 +122,10 @@ public class MainActivity extends Activity implements ServerManager.Listener {
     private View homePage;
     private View chatPage;
     private View settingsPage;
+    private View preferencesPage;
+    private boolean preferencesOpen = false;
+    private FrameLayout contentContainer;
+    private View bottomNav;
     private ScrollView chatScroll;
     private LinearLayout chatMessagesBox;
     private EditText chatInput;
@@ -121,6 +142,8 @@ public class MainActivity extends Activity implements ServerManager.Listener {
     private TextView chatTabLabel;
     private ImageView settingsTabIcon;
     private TextView settingsTabLabel;
+    private LinearLayout deviceListBox;
+    private TextView deviceCountText;
     private EditText portInput;
     private TextView settingsUrlText;
     private TextView qrEmptyText;
@@ -152,6 +175,16 @@ public class MainActivity extends Activity implements ServerManager.Listener {
             handler.postDelayed(this, 1500);
         }
     };
+    private final Runnable devicePoll = new Runnable() {
+        @Override
+        public void run() {
+            if (!chatActivityVisible || currentTab != 2) {
+                return;
+            }
+            refreshDeviceList();
+            handler.postDelayed(this, 5000);
+        }
+    };
     private final List<String> logs = new ArrayList<String>();
     private boolean pendingStart = false;
     private ScreenCaptureManager screenCapture;
@@ -174,6 +207,9 @@ public class MainActivity extends Activity implements ServerManager.Listener {
             if (dismissedPairKey != null && dismissedPairKey.startsWith(clientId + ":")) {
                 dismissedPairKey = null;
             }
+            if (currentTab == 2) {
+                refreshDeviceList();
+            }
         }
     };
 
@@ -194,15 +230,27 @@ public class MainActivity extends Activity implements ServerManager.Listener {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        SharedPreferences appPrefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        darkTheme = appPrefs.getBoolean(KEY_DARK_THEME, false);
+        appLanguage = Localizer.normalize(appPrefs.getString(KEY_LANGUAGE, "zh-CN"));
+        applyThemePalette();
         pairing = PairingManager.get(this);
         screenCapture = ScreenCaptureManager.get(this);
         screenCapture.addListener(screenListener);
         RemoteControlService.addListener(controlListener);
         getWindow().setStatusBarColor(COLOR_BG);
         getWindow().setNavigationBarColor(COLOR_BG);
-        int flags = getWindow().getDecorView().getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        if (Build.VERSION.SDK_INT >= 26) {
-            flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        int flags = getWindow().getDecorView().getSystemUiVisibility();
+        if (darkTheme) {
+            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (Build.VERSION.SDK_INT >= 26) {
+                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
+        } else {
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (Build.VERSION.SDK_INT >= 26) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
         }
         getWindow().getDecorView().setSystemUiVisibility(flags);
 
@@ -214,6 +262,34 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         loadStats();
         refreshControlUi();
         showGuideIfNeeded();
+        if (appPrefs.getBoolean(KEY_REOPEN_SETTINGS, false)) {
+            appPrefs.edit().putBoolean(KEY_REOPEN_SETTINGS, false).apply();
+            openPreferencesPage(false);
+        }
+        handleShareIntent(getIntent());
+    }
+
+    private void applyThemePalette() {
+        if (darkTheme) {
+            COLOR_BG = 0xFF0F141C;
+            COLOR_CARD = 0xFF181F2B;
+            COLOR_TEXT = 0xFFF1F4FA;
+            COLOR_MUTED = 0xFF94A0B4;
+            COLOR_ACCENT = 0xFF6C96FF;
+            COLOR_ACCENT_SOFT = 0xFF1D2A44;
+            COLOR_SUCCESS = 0xFF58D39B;
+            COLOR_DANGER = 0xFFFF7B7F;
+            COLOR_BORDER = 0xFF2B3444;
+            COLOR_DARK_BTN = 0xFF243352;
+            COLOR_HINT = 0xFF667085;
+            COLOR_INPUT = 0xFF141B26;
+            COLOR_BODY = 0xFFB7C2D6;
+            COLOR_WARN_BG = 0xFF2B2415;
+            COLOR_WARN_TITLE = 0xFFF6C56B;
+            COLOR_WARN_TEXT = 0xFFD7BC7D;
+            COLOR_OFFLINE = 0xFF4B576A;
+            COLOR_DIVIDER = 0xFF2B3444;
+        }
     }
 
     @Override
@@ -231,6 +307,11 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         if (currentTab == 1) {
             refreshChat(false);
             scheduleChatPoll();
+        } else if (currentTab == 2) {
+            refreshSettingsPage();
+            refreshDeviceList();
+            handler.removeCallbacks(devicePoll);
+            handler.postDelayed(devicePoll, 5000);
         }
     }
 
@@ -239,6 +320,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         chatActivityVisible = false;
         handler.removeCallbacks(chatPoll);
         handler.removeCallbacks(clipboardPoll);
+        handler.removeCallbacks(devicePoll);
         pairing.removeListener(pairingListener);
         if (screenCapture != null) {
             screenCapture.removeListener(screenListener);
@@ -258,6 +340,13 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         super.onDestroy();
     }
 
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleShareIntent(intent);
+    }
+
     // ------------------------------------------------------------------ 界面构建
 
     private View buildContentView() {
@@ -266,6 +355,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         shell.setBackgroundColor(COLOR_BG);
 
         FrameLayout content = new FrameLayout(this);
+        contentContainer = content;
         shell.addView(content, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -283,7 +373,8 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         content.addView(settingsPage, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        shell.addView(buildBottomNav(), new LinearLayout.LayoutParams(
+        bottomNav = buildBottomNav();
+        shell.addView(bottomNav, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return shell;
     }
@@ -316,9 +407,9 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         bar.setBackgroundColor(COLOR_CARD);
         bar.setElevation(dp(8));
 
-        chatTab = buildTab(R.drawable.ic_tab_chat, "聊天", 1);
-        homeTab = buildTab(R.drawable.ic_tab_home, "主页", 0);
-        settingsTab = buildTab(R.drawable.ic_tab_settings, "设置", 2);
+        chatTab = buildTab(R.drawable.ic_tab_chat, L("聊天", "Chat"), 1);
+        homeTab = buildTab(R.drawable.ic_tab_home, L("主页", "Home"), 0);
+        settingsTab = buildTab(R.drawable.ic_settings_sliders, L("服务", "Service"), 2);
         homeTab.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -452,8 +543,8 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         composer.addView(chatAttachBtn, alp);
 
         chatInput = new EditText(this);
-        chatInput.setHint("输入消息，发给电脑…");
-        chatInput.setHintTextColor(0xFF9AA6BA);
+        chatInput.setHint(tr("输入消息，发给电脑…"));
+        chatInput.setHintTextColor(COLOR_HINT);
         chatInput.setTextColor(COLOR_TEXT);
         chatInput.setTextSize(14.5f);
         chatInput.setInputType(InputType.TYPE_CLASS_TEXT
@@ -462,7 +553,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         chatInput.setMaxLines(4);
         chatInput.setMinHeight(dp(46));
         chatInput.setPadding(dp(14), dp(10), dp(14), dp(10));
-        GradientDrawable inputBg = roundRect(0xFFF4F6FB, 14);
+        GradientDrawable inputBg = roundRect(COLOR_INPUT, 14);
         inputBg.setStroke(dp(1), COLOR_BORDER);
         chatInput.setBackground(inputBg);
         composer.addView(chatInput, new LinearLayout.LayoutParams(0,
@@ -492,14 +583,36 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         page.setPadding(0, dp(14), 0, 0);
 
         LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(18), dp(2), dp(18), dp(10));
-        header.addView(text("设置", 22, COLOR_TEXT, true));
-        TextView subtitle = text("服务端口、二维码与项目链接", 12, COLOR_MUTED, false);
+        LinearLayout headerText = new LinearLayout(this);
+        headerText.setOrientation(LinearLayout.VERTICAL);
+        headerText.addView(text("服务", 22, COLOR_TEXT, true));
+        TextView subtitle = text("共享服务与已配对设备", 12, COLOR_MUTED, false);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.topMargin = dp(3);
-        header.addView(subtitle, slp);
+        headerText.addView(subtitle, slp);
+        header.addView(headerText, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        ImageView prefsBtn = new ImageView(this);
+        prefsBtn.setImageResource(R.drawable.ic_tab_settings);
+        prefsBtn.setColorFilter(COLOR_TEXT);
+        prefsBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        prefsBtn.setPadding(dp(11), dp(11), dp(11), dp(11));
+        prefsBtn.setContentDescription("设置");
+        prefsBtn.setTooltipText("设置");
+        prefsBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22000000),
+                roundRect(COLOR_CARD, 16), null));
+        prefsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openPreferencesPage();
+            }
+        });
+        header.addView(prefsBtn, new LinearLayout.LayoutParams(dp(46), dp(46)));
         page.addView(header);
 
         ScrollView scroll = new ScrollView(this);
@@ -531,9 +644,9 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         portInput.setText(String.valueOf(ServerManager.getPreferredPort(this)));
         portInput.setTextSize(15);
         portInput.setTextColor(COLOR_TEXT);
-        portInput.setHintTextColor(0xFFA7B1C2);
+        portInput.setHintTextColor(COLOR_HINT);
         portInput.setPadding(dp(14), 0, dp(14), 0);
-        GradientDrawable inputBg = roundRect(0xFFF7F9FD, 12);
+        GradientDrawable inputBg = roundRect(COLOR_INPUT, 12);
         inputBg.setStroke(dp(1), COLOR_BORDER);
         portInput.setBackground(inputBg);
         portRow.addView(portInput, new LinearLayout.LayoutParams(0, dp(46), 1f));
@@ -586,30 +699,645 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         qrCard.addView(qrBox, qbLp);
         root.addView(qrCard);
 
-        LinearLayout projectCard = card();
-        projectCard.addView(text("项目地址", 18, COLOR_TEXT, true));
-        TextView repoLink = linkText("https://github.com/YukiSKR/kizuna");
-        LinearLayout.LayoutParams rlLp = new LinearLayout.LayoutParams(
+        LinearLayout deviceCard = card();
+        deviceCard.addView(text("已配对设备", 18, COLOR_TEXT, true));
+        TextView deviceDesc = text("查看、命名并管理所有配对过的电脑；撤销后该设备需要重新配对。",
+                12, COLOR_MUTED, false);
+        LinearLayout.LayoutParams ddLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlLp.topMargin = dp(8);
-        projectCard.addView(repoLink, rlLp);
-        TextView repoHint = text("Kizuna 开源项目", 12, COLOR_MUTED, false);
-        LinearLayout.LayoutParams rhLp = new LinearLayout.LayoutParams(
+        ddLp.topMargin = dp(4);
+        deviceCard.addView(deviceDesc, ddLp);
+        deviceCountText = text("", 12, COLOR_MUTED, false);
+        LinearLayout.LayoutParams dcLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rhLp.topMargin = dp(2);
-        projectCard.addView(repoHint, rhLp);
-
-        TextView githubLink = linkText("GitHub：https://github.com/YukiSKR");
-        LinearLayout.LayoutParams glLp = new LinearLayout.LayoutParams(
+        dcLp.topMargin = dp(8);
+        deviceCard.addView(deviceCountText, dcLp);
+        deviceListBox = new LinearLayout(this);
+        deviceListBox.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        glLp.topMargin = dp(12);
-        projectCard.addView(githubLink, glLp);
-        root.addView(projectCard);
+        dlLp.topMargin = dp(8);
+        deviceCard.addView(deviceListBox, dlLp);
+        root.addView(deviceCard);
 
         page.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         refreshSettingsPage();
         return page;
+    }
+
+    private void refreshDeviceList() {
+        if (deviceListBox == null || pairing == null) {
+            return;
+        }
+        final List<PairingManager.Device> devices = pairing.getDevices();
+        int online = 0;
+        for (PairingManager.Device d : devices) {
+            if (PairingManager.isOnline(d)) online++;
+        }
+        if (deviceCountText != null) {
+            deviceCountText.setText(devices.isEmpty()
+                    ? L("还没有已配对设备", "No paired devices yet")
+                    : L("共 " + devices.size() + " 台设备 · 在线 " + online + " 台",
+                    devices.size() + " paired · " + online + " online"));
+        }
+        deviceListBox.removeAllViews();
+        if (devices.isEmpty()) {
+            TextView empty = text(L("电脑配对后会显示在这里。", "Paired computers will appear here."),
+                    12.5f, COLOR_MUTED, false);
+            empty.setPadding(dp(2), dp(8), dp(2), dp(8));
+            deviceListBox.addView(empty);
+            return;
+        }
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
+        for (final PairingManager.Device d : devices) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(14), dp(12), dp(14), dp(12));
+            GradientDrawable bg = roundRect(COLOR_INPUT, 14);
+            bg.setStroke(dp(1), COLOR_BORDER);
+            row.setBackground(bg);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowLp.topMargin = dp(10);
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView name = text(d.name, 15, COLOR_TEXT, true);
+            top.addView(name, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            boolean isOnline = PairingManager.isOnline(d);
+            TextView status = text(isOnline ? L("在线", "Online") : L("离线", "Offline"),
+                    11.5f, isOnline ? COLOR_SUCCESS : COLOR_MUTED, false);
+            status.setPadding(dp(9), dp(4), dp(9), dp(4));
+            GradientDrawable sbg = roundRect(isOnline ? 0x1A16A36A : COLOR_INPUT, 10);
+            sbg.setStroke(dp(1), isOnline ? COLOR_SUCCESS : COLOR_BORDER);
+            status.setBackground(sbg);
+            top.addView(status);
+            row.addView(top);
+
+            TextView meta = text(L("最后访问：", "Last seen: ")
+                    + (d.lastSeenAt <= 0 ? L("从未", "never") : fmt.format(new Date(d.lastSeenAt)))
+                    + (d.ip == null || d.ip.isEmpty() ? "" : "  ·  IP " + d.ip),
+                    11.5f, COLOR_MUTED, false);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mlp.topMargin = dp(4);
+            row.addView(meta, mlp);
+
+            HorizontalScrollView permissionScroll = new HorizontalScrollView(this);
+            permissionScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout permissionRow = new LinearLayout(this);
+            permissionRow.setOrientation(LinearLayout.HORIZONTAL);
+            permissionRow.setPadding(0, dp(8), 0, dp(2));
+            for (final String scope : PairingManager.SCOPES) {
+                final boolean enabled = d.has(scope);
+                TextView chip = text((enabled ? "✓ " : "○ ")
+                                + PairingManager.permissionLabel(scope),
+                        11.5f, enabled ? COLOR_ACCENT : COLOR_MUTED, false);
+                chip.setPadding(dp(9), dp(5), dp(9), dp(5));
+                GradientDrawable cbg = roundRect(enabled ? COLOR_ACCENT_SOFT : COLOR_INPUT, 10);
+                cbg.setStroke(dp(1), enabled ? COLOR_ACCENT : COLOR_BORDER);
+                chip.setBackground(cbg);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                clp.rightMargin = dp(6);
+                chip.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        pairing.setDevicePermission(d.id, scope, !enabled);
+                        refreshDeviceList();
+                    }
+                });
+                permissionRow.addView(chip, clp);
+            }
+            permissionScroll.addView(permissionRow);
+            row.addView(permissionScroll, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            actions.setGravity(Gravity.END);
+            TextView rename = text(L("重命名", "Rename"), 12, COLOR_ACCENT, true);
+            rename.setPadding(dp(10), dp(7), dp(10), dp(7));
+            rename.setBackground(new RippleDrawable(ColorStateList.valueOf(0x222F6BFF),
+                    roundRect(COLOR_ACCENT_SOFT, 10), null));
+            rename.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showRenameDialog(d);
+                }
+            });
+            actions.addView(rename);
+            TextView revoke = text(L("远程注销", "Revoke"), 12, COLOR_DANGER, true);
+            revoke.setPadding(dp(10), dp(7), dp(10), dp(7));
+            revoke.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22E5484D),
+                    roundRect(COLOR_CARD, 10), null));
+            LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            vlp.leftMargin = dp(8);
+            revoke.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    confirmRevokeDevice(d);
+                }
+            });
+            actions.addView(revoke, vlp);
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            alp.topMargin = dp(4);
+            row.addView(actions, alp);
+            deviceListBox.addView(row, rowLp);
+        }
+    }
+
+    private void showRenameDialog(final PairingManager.Device device) {
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setText(device.name);
+        input.setTextColor(COLOR_TEXT);
+        input.setHintTextColor(COLOR_HINT);
+        input.setSelection(input.getText().length());
+        int pad = dp(18);
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(pad, dp(6), pad, 0);
+        wrap.addView(input, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new AlertDialog.Builder(this)
+                .setTitle(L("重命名设备", "Rename device"))
+                .setView(wrap)
+                .setNegativeButton(L("取消", "Cancel"), null)
+                .setPositiveButton(L("保存", "Save"), new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        if (pairing.renameDevice(device.id, input.getText().toString())) {
+                            refreshDeviceList();
+                        } else {
+                            Toast.makeText(MainActivity.this, L("名称不能为空", "Name cannot be empty"),
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                })
+                .show();
+    }
+
+    private void confirmRevokeDevice(final PairingManager.Device device) {
+        new AlertDialog.Builder(this)
+                .setTitle(L("远程注销设备", "Revoke device"))
+                .setMessage(L("确定撤销「" + device.name + "」的访问令牌吗？该设备下次访问需要重新输入配对码。",
+                        "Revoke the access token for \"" + device.name
+                                + "\"? It will need to pair again before accessing."))
+                .setNegativeButton(L("取消", "Cancel"), null)
+                .setPositiveButton(L("注销", "Revoke"), new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        pairing.revokeDevice(device.id);
+                        refreshDeviceList();
+                        Toast.makeText(MainActivity.this, L("设备已注销", "Device revoked"),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .show();
+    }
+
+    private void openPreferencesPage() {
+        openPreferencesPage(true);
+    }
+
+    private void openPreferencesPage(boolean animate) {
+        if (preferencesOpen || contentContainer == null) {
+            return;
+        }
+        preferencesOpen = true;
+        preferencesPage = buildPreferencesContent();
+        preferencesPage.setBackgroundColor(COLOR_BG);
+        int width = contentContainer.getWidth();
+        if (width <= 0) {
+            width = getResources().getDisplayMetrics().widthPixels;
+        }
+        preferencesPage.setTranslationX(animate ? width : 0f);
+        contentContainer.addView(preferencesPage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (bottomNav != null) {
+            bottomNav.setVisibility(View.GONE);
+        }
+        if (animate) {
+            preferencesPage.animate()
+                    .translationX(0f)
+                    .setDuration(260)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                    .start();
+        }
+    }
+
+    private void closePreferencesPage() {
+        if (!preferencesOpen || preferencesPage == null) {
+            return;
+        }
+        final View page = preferencesPage;
+        preferencesOpen = false;
+        preferencesPage = null;
+        int width = contentContainer.getWidth();
+        if (width <= 0) {
+            width = getResources().getDisplayMetrics().widthPixels;
+        }
+        page.animate()
+                .translationX(width)
+                .setDuration(220)
+                .setInterpolator(new android.view.animation.AccelerateInterpolator())
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        contentContainer.removeView(page);
+                    }
+                })
+                .start();
+        if (bottomNav != null) {
+            bottomNav.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void refreshPreferencesPage() {
+        if (!preferencesOpen || preferencesPage == null) {
+            return;
+        }
+        View old = preferencesPage;
+        View fresh = buildPreferencesContent();
+        fresh.setBackgroundColor(COLOR_BG);
+        int index = contentContainer.indexOfChild(old);
+        contentContainer.removeView(old);
+        contentContainer.addView(fresh, index, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        preferencesPage = fresh;
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (preferencesOpen) {
+            closePreferencesPage();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    private View buildPreferencesContent() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(COLOR_BG);
+        scroll.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(18), dp(16), dp(18), dp(28));
+        scroll.addView(root);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView back = new ImageView(this);
+        back.setImageResource(R.drawable.ic_arrow_back);
+        back.setColorFilter(COLOR_TEXT);
+        back.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        back.setPadding(dp(8), dp(8), dp(8), dp(8));
+        back.setContentDescription(L("返回", "Back"));
+        back.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22000000),
+                roundRect(COLOR_CARD, 12), null));
+        back.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                closePreferencesPage();
+            }
+        });
+        header.addView(back, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.ic_tab_settings);
+        mark.setColorFilter(COLOR_ACCENT);
+        mark.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        LinearLayout.LayoutParams mkLp = new LinearLayout.LayoutParams(dp(22), dp(22));
+        mkLp.leftMargin = dp(10);
+        header.addView(mark, mkLp);
+        TextView title = text(L("设置", "Settings"), 22, COLOR_TEXT, true);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        titleLp.leftMargin = dp(8);
+        header.addView(title, titleLp);
+        root.addView(header);
+
+        LinearLayout lookCard = card();
+        lookCard.addView(text(L("外观与语言", "Appearance & language"), 16, COLOR_TEXT, true));
+        LinearLayout themeRow = new LinearLayout(this);
+        themeRow.setOrientation(LinearLayout.HORIZONTAL);
+        themeRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trLp.topMargin = dp(8);
+        themeRow.addView(text(L("深色主题", "Dark theme"), 14, COLOR_TEXT, false),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch themeSwitch = new Switch(this);
+        themeSwitch.setChecked(darkTheme);
+        themeSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putBoolean(KEY_DARK_THEME, isChecked)
+                        .putBoolean(KEY_REOPEN_SETTINGS, true).apply();
+                darkTheme = isChecked;
+                recreate();
+                overridePendingTransition(0, 0);
+            }
+        });
+        themeRow.addView(themeSwitch);
+        lookCard.addView(themeRow, trLp);
+
+        LinearLayout langRow = new LinearLayout(this);
+        langRow.setOrientation(LinearLayout.HORIZONTAL);
+        langRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams lrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lrLp.topMargin = dp(10);
+        langRow.addView(text(L("语言", "Language") + " · "
+                        + Localizer.displayName(appLanguage),
+                14, COLOR_TEXT, false),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView langBtn = text(L("切换", "Change"), 12, COLOR_ACCENT, true);
+        langBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        langBtn.setBackground(roundRect(COLOR_ACCENT_SOFT, 10));
+        langBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showLanguagePicker();
+            }
+        });
+        langRow.addView(langBtn);
+        lookCard.addView(langRow, lrLp);
+        root.addView(lookCard);
+
+        LinearLayout versionCard = card();
+        versionCard.addView(text(L("系统版本", "System version"), 13, COLOR_MUTED, false));
+        versionCard.addView(text("Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")",
+                15, COLOR_TEXT, true));
+        LinearLayout.LayoutParams vLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vLp.topMargin = dp(10);
+        versionCard.addView(text(L("应用版本", "App version"), 13, COLOR_MUTED, false), vLp);
+        versionCard.addView(text(appVersionText(), 15, COLOR_TEXT, true));
+        root.addView(versionCard);
+
+        LinearLayout logCard = card();
+        logCard.addView(text(L("运行日志（可分享）", "Logs (shareable)"), 16, COLOR_TEXT, true));
+        TextView logPreview = text(logPreviewText(), 11.5f, COLOR_BODY, false);
+        logPreview.setTypeface(Typeface.MONOSPACE);
+        logPreview.setMaxLines(8);
+        logPreview.setPadding(dp(10), dp(8), dp(10), dp(8));
+        logPreview.setBackground(roundRect(COLOR_INPUT, 10));
+        LinearLayout.LayoutParams lpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lpLp.topMargin = dp(10);
+        logCard.addView(logPreview, lpLp);
+        LinearLayout logActions = new LinearLayout(this);
+        logActions.setOrientation(LinearLayout.HORIZONTAL);
+        TextView shareLog = smallButton(L("分享日志", "Share logs"), COLOR_ACCENT, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                shareLogs();
+            }
+        });
+        logActions.addView(shareLog);
+        TextView clearLog = smallButton(L("清空日志", "Clear logs"), COLOR_MUTED, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                AppLog.clear(MainActivity.this);
+                refreshPreferencesPage();
+            }
+        });
+        LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clLp.leftMargin = dp(8);
+        logActions.addView(clearLog, clLp);
+        LinearLayout.LayoutParams laLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        laLp.topMargin = dp(8);
+        logCard.addView(logActions, laLp);
+        root.addView(logCard);
+
+        LinearLayout cacheCard = card();
+        cacheCard.addView(text(L("本地缓存", "Local cache"), 16, COLOR_TEXT, true));
+        TextView cacheSize = text(formatBytes(cacheBytes()), 13, COLOR_MUTED, false);
+        LinearLayout.LayoutParams csLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        csLp.topMargin = dp(6);
+        cacheCard.addView(cacheSize, csLp);
+        TextView clearCache = smallButton(L("清除缓存", "Clear cache"), COLOR_ACCENT,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        clearCacheDirs();
+                        refreshPreferencesPage();
+                        Toast.makeText(MainActivity.this, L("缓存已清除", "Cache cleared"),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+        LinearLayout.LayoutParams ccLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ccLp.topMargin = dp(8);
+        cacheCard.addView(clearCache, ccLp);
+        root.addView(cacheCard);
+
+        LinearLayout aboutCard = card();
+        aboutCard.addView(text(L("关于项目", "About"), 16, COLOR_TEXT, true));
+        TextView repo = linkText("https://github.com/YukiSKR/kizuna");
+        LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rpLp.topMargin = dp(8);
+        aboutCard.addView(repo, rpLp);
+        TextView about = text(L("Kizuna 开源项目 · 局域网设备互联\nAGPL-3.0 License\nGitHub：https://github.com/YukiSKR",
+                "Kizuna · local device interconnect\nAGPL-3.0 License\nGitHub: https://github.com/YukiSKR"),
+                12, COLOR_MUTED, false);
+        LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        abLp.topMargin = dp(6);
+        aboutCard.addView(about, abLp);
+        root.addView(aboutCard);
+        return scroll;
+    }
+
+    /** 底部弹出的语言选择面板，四种语言用卡片/勾选态展示。 */
+    private void showLanguagePicker() {
+        final String[] codes = {"zh-CN", "zh-TW", "en", "ja"};
+        final String[] nativeNames = {"简体中文", "繁體中文", "English", "日本語"};
+        final AlertDialog dialog;
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setPadding(dp(18), dp(18), dp(18), dp(24));
+        sheet.setBackground(roundRect(COLOR_CARD, 26));
+        dialog = new AlertDialog.Builder(this)
+                .setView(sheet)
+                .create();
+
+        TextView title = text(L("选择语言", "Choose language"), 20, COLOR_TEXT, true);
+        sheet.addView(title);
+        TextView hint = text(L("选择后手机界面与网页端会同步切换", "The phone UI and web pages switch together"),
+                12, COLOR_MUTED, false);
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hl.topMargin = dp(4);
+        hl.bottomMargin = dp(10);
+        sheet.addView(hint, hl);
+
+        for (int i = 0; i < codes.length; i++) {
+            final String code = codes[i];
+            boolean selected = code.equals(Localizer.normalize(appLanguage));
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(14), dp(13), dp(14), dp(13));
+            row.setBackground(selected ? roundRect(COLOR_ACCENT_SOFT, 16) : roundRect(COLOR_INPUT, 16));
+
+            TextView nativeName = text(nativeNames[i], 16, COLOR_TEXT, true);
+            nativeName.setText(nativeNames[i]);
+            row.addView(nativeName, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView check = text(selected ? "✓" : "", 20, COLOR_ACCENT, true);
+            check.setGravity(Gravity.CENTER);
+            row.addView(check, new LinearLayout.LayoutParams(dp(28), dp(28)));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) rlp.topMargin = dp(8);
+            sheet.addView(row, rlp);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (code.equals(Localizer.normalize(appLanguage))) {
+                        dialog.dismiss();
+                        return;
+                    }
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                            .putString(KEY_LANGUAGE, code)
+                            .putBoolean(KEY_REOPEN_SETTINGS, true).apply();
+                    appLanguage = code;
+                    dialog.dismiss();
+                    recreate();
+                    overridePendingTransition(0, 0);
+                }
+            });
+        }
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(android.graphics.Color.TRANSPARENT));
+            WindowManager.LayoutParams lp = window.getAttributes();
+            lp.width = WindowManager.LayoutParams.MATCH_PARENT;
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            lp.gravity = Gravity.BOTTOM;
+            window.setAttributes(lp);
+            window.setDimAmount(0.45f);
+        }
+    }
+
+    private TextView smallButton(String label, int color, View.OnClickListener listener) {
+        TextView tv = text(label, 12.5f, color, true);
+        tv.setPadding(dp(12), dp(8), dp(12), dp(8));
+        tv.setBackground(new RippleDrawable(ColorStateList.valueOf(0x222F6BFF),
+                roundRect(COLOR_CARD, 10), null));
+        tv.setOnClickListener(listener);
+        return tv;
+    }
+
+    private String appVersionText() {
+        try {
+            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info.versionName + " (" + info.versionCode + ")";
+        } catch (Exception e) {
+            return "1.2";
+        }
+    }
+
+    private String logPreviewText() {
+        String log = AppLog.read(this);
+        if (log == null || log.isEmpty()) {
+            return L("暂无日志。服务事件会记录在这里。", "No logs yet. Service events will appear here.");
+        }
+        if (log.length() > 2400) {
+            return "…\n" + log.substring(log.length() - 2400);
+        }
+        return log;
+    }
+
+    private void shareLogs() {
+        String log = AppLog.read(this);
+        if (log == null || log.isEmpty()) {
+            log = "Kizuna 暂无运行日志";
+        }
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_SUBJECT, "Kizuna 运行日志");
+        send.putExtra(Intent.EXTRA_TEXT, log);
+        try {
+            startActivity(Intent.createChooser(send, L("分享 Kizuna 日志", "Share Kizuna logs")));
+        } catch (Exception e) {
+            Toast.makeText(this, L("没有可用的分享应用", "No share target available"),
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private long cacheBytes() {
+        long total = dirSize(getCacheDir());
+        try {
+            File external = getExternalCacheDir();
+            if (external != null) total += dirSize(external);
+        } catch (Exception ignored) {
+        }
+        return total;
+    }
+
+    private long dirSize(File dir) {
+        if (dir == null || !dir.exists()) return 0L;
+        long total = 0L;
+        File[] files = dir.listFiles();
+        if (files == null) return 0L;
+        for (File f : files) {
+            total += f.isDirectory() ? dirSize(f) : f.length();
+        }
+        return total;
+    }
+
+    private void clearCacheDirs() {
+        deleteChildren(getCacheDir());
+        try {
+            File external = getExternalCacheDir();
+            if (external != null) deleteChildren(external);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void deleteChildren(File dir) {
+        if (dir == null || !dir.exists()) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f.isDirectory()) {
+                deleteChildren(f);
+            }
+            f.delete();
+        }
+    }
+
+    private String formatBytes(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return String.format(Locale.US, "%.1f KB", bytes / 1024.0);
+        return String.format(Locale.US, "%.1f MB", bytes / 1024.0 / 1024.0);
+    }
+
+    private String L(String zh, String en) {
+        String lang = Localizer.normalize(appLanguage);
+        if ("zh-CN".equals(lang)) return zh;
+        if ("en".equals(lang)) return en;
+        return Localizer.translate(this, zh, lang);
+    }
+
+    /** 直接翻译一段硬编码中文，供 setText/setHint 等非 text() 场景使用。 */
+    private String tr(String zh) {
+        return Localizer.translate(this, zh, appLanguage);
     }
 
     private TextView linkText(String value) {
@@ -627,11 +1355,11 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         try {
             port = Integer.parseInt(raw);
         } catch (Exception e) {
-            Toast.makeText(this, "请输入 1024-65535 之间的端口号", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("请输入 1024-65535 之间的端口号"), Toast.LENGTH_SHORT).show();
             return;
         }
         if (port < 1024 || port > 65535) {
-            Toast.makeText(this, "端口号必须在 1024-65535 之间", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("端口号必须在 1024-65535 之间"), Toast.LENGTH_SHORT).show();
             return;
         }
         ServerManager.setPreferredPort(this, port);
@@ -639,7 +1367,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         if (running) {
             stopService(new Intent(this, PhotoServerService.class));
             ServerManager.stop();
-            Toast.makeText(this, "端口已保存，正在重启服务…", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("端口已保存，正在重启服务…"), Toast.LENGTH_SHORT).show();
             handler.postDelayed(new Runnable() {
                 @Override
                 public void run() {
@@ -648,7 +1376,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
                 }
             }, 700);
         } else {
-            Toast.makeText(this, "端口已保存，回到主页开启共享即可生效", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("端口已保存，回到主页开启共享即可生效"), Toast.LENGTH_SHORT).show();
             refreshSettingsPage();
         }
     }
@@ -659,10 +1387,18 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         }
         boolean running = ServerManager.isRunning();
         String url = ServerManager.getUrl();
+        String httpsUrl = ServerManager.getHttpsUrl();
         if (settingsUrlText != null) {
-            settingsUrlText.setText(running && url != null && !url.isEmpty()
-                    ? "当前访问地址：" + url
-                    : "服务未开启：保存端口后回到主页点击开启共享");
+            if (running && url != null && !url.isEmpty()) {
+                String addresses = tr("当前访问地址：") + url;
+                if (httpsUrl != null && !httpsUrl.isEmpty()) {
+                    addresses += "\n" + tr("HTTPS 地址：") + httpsUrl
+                            + tr("（自签名证书，首次需手动信任）");
+                }
+                settingsUrlText.setText(addresses);
+            } else {
+                settingsUrlText.setText(tr("服务未开启：保存端口后回到主页点击开启共享"));
+            }
         }
         if (qrImage == null || qrEmptyText == null) {
             return;
@@ -674,14 +1410,15 @@ public class MainActivity extends Activity implements ServerManager.Listener {
                 qrEmptyText.setVisibility(View.GONE);
             } catch (Exception e) {
                 qrImage.setVisibility(View.GONE);
-                qrEmptyText.setText("二维码生成失败：" + e.getMessage());
+                qrEmptyText.setText(tr("二维码生成失败：") + e.getMessage());
                 qrEmptyText.setVisibility(View.VISIBLE);
             }
         } else {
             qrImage.setVisibility(View.GONE);
-            qrEmptyText.setText("开启共享后自动生成二维码");
+            qrEmptyText.setText(tr("开启共享后自动生成二维码"));
             qrEmptyText.setVisibility(View.VISIBLE);
         }
+        refreshDeviceList();
     }
 
     private void showTab(int tab) {
@@ -697,11 +1434,14 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         }
         updateBottomNav();
         handler.removeCallbacks(chatPoll);
+        handler.removeCallbacks(devicePoll);
         if (tab == 1) {
             refreshChat(false);
             scheduleChatPoll();
         } else if (tab == 2) {
             refreshSettingsPage();
+            refreshDeviceList();
+            handler.postDelayed(devicePoll, 5000);
         } else {
             refreshUi();
             loadStats();
@@ -744,7 +1484,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         }
         chatLoading = true;
         if (showToast && chatSyncText != null) {
-            chatSyncText.setText("正在刷新聊天记录…");
+            chatSyncText.setText(tr("正在刷新聊天记录…"));
         }
         final Context app = getApplicationContext();
         new Thread(new Runnable() {
@@ -766,7 +1506,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
                         chatLoading = false;
                         if (loaded == null) {
                             if (chatSyncText != null) {
-                                chatSyncText.setText("聊天记录读取失败");
+                                chatSyncText.setText(tr("聊天记录读取失败"));
                             }
                             if (showToast) {
                                 Toast.makeText(MainActivity.this,
@@ -785,7 +1525,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
                                         : "本机保存 · ") + loaded.length() + " 条");
                             }
                             if (showToast) {
-                                Toast.makeText(MainActivity.this, "聊天记录已刷新",
+                                Toast.makeText(MainActivity.this, tr("聊天记录已刷新"),
                                         Toast.LENGTH_SHORT).show();
                             }
                         }
@@ -946,7 +1686,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
             if (!path.isEmpty()) {
                 loadChatThumbnail(path, thumb, placeholder);
             } else {
-                placeholder.setText("未找到附件");
+                        placeholder.setText(tr("未找到附件"));
             }
 
             TextView meta = text((video ? "🎬 " : "🖼 ") + name + "\n" + formatChatSize(size),
@@ -997,7 +1737,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
                             target.setVisibility(View.VISIBLE);
                             placeholder.setVisibility(View.GONE);
                         } else if (placeholder instanceof TextView) {
-                            ((TextView) placeholder).setText("预览不可用");
+                            ((TextView) placeholder).setText(tr("预览不可用"));
                         }
                     }
                 });
@@ -1091,7 +1831,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         }
         final String text = chatInput.getText().toString().trim();
         if (text.isEmpty()) {
-            Toast.makeText(this, "请输入消息", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("请输入消息"), Toast.LENGTH_SHORT).show();
             return;
         }
         setChatBusy(true, "发送中…");
@@ -1111,7 +1851,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
                     public void run() {
                         setChatBusy(false, null);
                         if (failure != null) {
-                            Toast.makeText(MainActivity.this, "发送失败：" + failure,
+                            Toast.makeText(MainActivity.this, tr("发送失败：") + failure,
                                     Toast.LENGTH_LONG).show();
                             return;
                         }
@@ -1135,7 +1875,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         try {
             startActivityForResult(intent, REQ_CHAT_FILE);
         } catch (Exception e) {
-            Toast.makeText(this, "无法打开文件选择器：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("无法打开文件选择器：") + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -1167,7 +1907,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
                     public void run() {
                         setChatBusy(false, null);
                         if (failure != null) {
-                            Toast.makeText(MainActivity.this, "发送附件失败：" + failure,
+                            Toast.makeText(MainActivity.this, tr("发送附件失败：") + failure,
                                     Toast.LENGTH_LONG).show();
                             return;
                         }
@@ -1291,7 +2031,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
 
         TextView desc = text(
                 "开启投屏后，电脑网页可以查看手机屏幕；开启无障碍控制后，还可以在网页上点击、滑动、返回和输入文字。",
-                12.5f, 0xFF4A5670, false);
+                12.5f, COLOR_BODY, false);
         desc.setLineSpacing(dp(3), 1f);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1312,7 +2052,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         card.addView(row, rlp);
 
         screenBtn = new TextView(this);
-        screenBtn.setText("开启投屏");
+        screenBtn.setText(tr("开启投屏"));
         screenBtn.setTextSize(14);
         screenBtn.setTypeface(Typeface.DEFAULT_BOLD);
         screenBtn.setGravity(Gravity.CENTER);
@@ -1329,7 +2069,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         row.addView(screenBtn, blp);
 
         accessBtn = new TextView(this);
-        accessBtn.setText("无障碍控制：去开启");
+        accessBtn.setText(tr("无障碍控制：去开启"));
         accessBtn.setTextSize(13);
         accessBtn.setTypeface(Typeface.DEFAULT_BOLD);
         accessBtn.setGravity(Gravity.CENTER);
@@ -1362,14 +2102,14 @@ public class MainActivity extends Activity implements ServerManager.Listener {
     /** Android 11+ 删除其他应用创建的照片需要「所有文件访问权限」，这里给出引导入口 */
     private View buildPermissionCard() {
         LinearLayout card = card();
-        card.setBackground(roundRect(0xFFFFF6E3, 20));
+        card.setBackground(roundRect(COLOR_WARN_BG, 20));
 
-        TextView title = text("允许删除手机里的媒体（可选）", 15, 0xFF8A5300, true);
+        TextView title = text("允许删除手机里的媒体（可选）", 15, COLOR_WARN_TITLE, true);
         card.addView(title);
 
         TextView desc = text(
                 "Android 11 及以上系统规定：删除其他应用保存的媒体，需要授予「所有文件访问权限」。开启后即可在电脑网页上直接删除任意图片、视频或音频；不开启也能正常浏览、下载和上传。",
-                12.5f, 0xFF7A6230, false);
+                12.5f, COLOR_WARN_TEXT, false);
         desc.setLineSpacing(dp(3), 1f);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1377,7 +2117,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         card.addView(desc, dlp);
 
         TextView btn = new TextView(this);
-        btn.setText("去开启「所有文件访问权限」");
+        btn.setText(tr("去开启「所有文件访问权限」"));
         btn.setTextSize(14);
         btn.setTypeface(Typeface.DEFAULT_BOLD);
         btn.setGravity(Gravity.CENTER);
@@ -1513,7 +2253,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         card.addView(code, clp);
 
         TextView desc = text("请在电脑上的配对页面输入这个 6 位配对码。配对码 5 分钟内有效，配对成功后这台电脑无需再次输入。",
-                13, 0xFF5C6780, false);
+                13, COLOR_BODY, false);
         desc.setGravity(Gravity.CENTER);
         desc.setLineSpacing(dp(4), 1f);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
@@ -1555,7 +2295,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                 if (cm != null) {
                     cm.setPrimaryClip(ClipData.newPlainText("Kizuna 配对码", request.code));
-                    Toast.makeText(MainActivity.this, "配对码已复制", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, tr("配对码已复制"), Toast.LENGTH_SHORT).show();
                 }
             }
         });
@@ -1647,7 +2387,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         card.addView(actions, alp);
 
         final TextView skip = new TextView(this);
-        skip.setText("跳过");
+        skip.setText(tr("跳过"));
         skip.setTextSize(14);
         skip.setTextColor(COLOR_MUTED);
         skip.setGravity(Gravity.CENTER);
@@ -1701,7 +2441,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         tp.topMargin = dp(20);
         page.addView(title, tp);
 
-        TextView desc = text(GUIDE_DESCS[index], 13.5f, 0xFF5C6780, false);
+        TextView desc = text(GUIDE_DESCS[index], 13.5f, COLOR_BODY, false);
         desc.setGravity(Gravity.CENTER);
         desc.setLineSpacing(dp(5), 1f);
         LinearLayout.LayoutParams dp2 = new LinearLayout.LayoutParams(
@@ -1716,7 +2456,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
             View dot = new View(this);
             GradientDrawable g = new GradientDrawable();
             g.setShape(GradientDrawable.OVAL);
-            g.setColor(i == index ? COLOR_ACCENT : 0xFFD6DEEC);
+            g.setColor(i == index ? COLOR_ACCENT : COLOR_DIVIDER);
             dot.setBackground(g);
             dots.addView(dot, new LinearLayout.LayoutParams(dp(7), dp(7)));
         }
@@ -1860,7 +2600,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         btnRow.addView(primaryBtn, plp);
 
         copyBtn = new TextView(this);
-        copyBtn.setText("复制地址");
+        copyBtn.setText(tr("复制地址"));
         copyBtn.setTextSize(15);
         copyBtn.setTypeface(Typeface.DEFAULT_BOLD);
         copyBtn.setGravity(Gravity.CENTER);
@@ -1943,7 +2683,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
             num.setBackground(roundRect(COLOR_ACCENT_SOFT, 10));
             row.addView(num, new LinearLayout.LayoutParams(dp(22), dp(22)));
 
-            TextView desc = text(steps[i], 13, 0xFF4A5670, false);
+            TextView desc = text(steps[i], 13, COLOR_BODY, false);
             desc.setLineSpacing(dp(3), 1f);
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             dlp.leftMargin = dp(10);
@@ -1956,7 +2696,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         LinearLayout card = card();
         card.addView(text("最近动态", 15, COLOR_TEXT, true));
 
-        logText = text("", 13, 0xFF4A5670, false);
+        logText = text("", 13, COLOR_BODY, false);
         logText.setLineSpacing(dp(5), 1f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1973,7 +2713,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
                 screenCapture.stop();
             }
             stopService(new Intent(this, PhotoServerService.class));
-            statusText.setText("正在停止…");
+            statusText.setText(tr("正在停止…"));
             handler.postDelayed(new Runnable() {
                 @Override
                 public void run() {
@@ -1987,12 +2727,12 @@ public class MainActivity extends Activity implements ServerManager.Listener {
 
     private void onScreenClick() {
         if (!ServerManager.isRunning()) {
-            Toast.makeText(this, "请先开启共享服务", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("请先开启共享服务"), Toast.LENGTH_SHORT).show();
             return;
         }
         if (screenCapture != null && screenCapture.isRunning()) {
             screenCapture.stop();
-            Toast.makeText(this, "已停止投屏", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("已停止投屏"), Toast.LENGTH_SHORT).show();
             refreshControlUi();
             return;
         }
@@ -2000,21 +2740,21 @@ public class MainActivity extends Activity implements ServerManager.Listener {
             MediaProjectionManager manager = (MediaProjectionManager)
                     getSystemService(Context.MEDIA_PROJECTION_SERVICE);
             if (manager == null) {
-                Toast.makeText(this, "设备不支持录屏投屏", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, tr("设备不支持录屏投屏"), Toast.LENGTH_LONG).show();
                 return;
             }
             startActivityForResult(manager.createScreenCaptureIntent(), REQ_SCREEN);
         } catch (Exception e) {
-            Toast.makeText(this, "无法打开录屏授权：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("无法打开录屏授权：") + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
     private void onAccessClick() {
         try {
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            Toast.makeText(this, "请在「已下载的服务」中找到 Kizuna 远程控制并开启", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("请在「已下载的服务」中找到 Kizuna 远程控制并开启"), Toast.LENGTH_LONG).show();
         } catch (Exception e) {
-            Toast.makeText(this, "无法打开无障碍设置：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("无法打开无障碍设置：") + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -2039,6 +2779,130 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         accessBtn.setTextColor(accessEnabled && accessReady ? COLOR_SUCCESS : COLOR_ACCENT);
     }
 
+    /** 接收其他 App（如微信）通过系统分享面板发来的文字或文件，并写入本机聊天。 */
+    private void handleShareIntent(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        String action = intent.getAction();
+        if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            return;
+        }
+        final String sharedText = sharedTextFromIntent(intent);
+        final ArrayList<Uri> sharedUris = sharedUrisFromIntent(intent);
+        // 清掉本条分享 Intent，避免 Activity 重建时重复导入。
+        setIntent(new Intent(this, MainActivity.class));
+        if (sharedText.isEmpty() && sharedUris.isEmpty()) {
+            Toast.makeText(this, tr("没有可分享的内容"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (preferencesOpen) {
+            closePreferencesPage();
+        }
+        showTab(1);
+        setChatBusy(true, "正在导入分享内容…");
+        final Context app = getApplicationContext();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String firstError = null;
+                int imported = 0;
+                if (!sharedUris.isEmpty()) {
+                    int index = 0;
+                    for (Uri uri : sharedUris) {
+                        try {
+                            String name = queryDisplayName(app, uri);
+                            JSONObject saved = saveChatUri(app, uri, name);
+                            JSONObject attachment = new JSONObject();
+                            attachment.put("path", saved.optString("path", ""));
+                            attachment.put("name", saved.optString("name", name));
+                            attachment.put("size", saved.optLong("size", 0));
+                            String caption = index == 0 ? sharedText : "";
+                            ChatStore.addFromPhone(app, caption, attachment);
+                            imported++;
+                        } catch (Exception e) {
+                            if (firstError == null) {
+                                firstError = e.getMessage() == null ? "导入失败" : e.getMessage();
+                            }
+                        }
+                        index++;
+                    }
+                } else {
+                    try {
+                        ChatStore.addFromPhone(app, sharedText, null);
+                        imported = 1;
+                    } catch (Exception e) {
+                        firstError = e.getMessage() == null ? "导入失败" : e.getMessage();
+                    }
+                }
+                final String failure = firstError;
+                final int count = imported;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setChatBusy(false, null);
+                        if (count == 0 && failure != null) {
+                            Toast.makeText(MainActivity.this, tr("分享失败：") + failure,
+                                    Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        if (count > 0) {
+                            Toast.makeText(MainActivity.this, tr("已分享到聊天（") + count + tr(" 项）"),
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                        refreshChat(false);
+                        if (currentTab != 1) {
+                            showTab(1);
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private String sharedTextFromIntent(Intent intent) {
+        String text = "";
+        CharSequence direct = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        if (direct != null) {
+            text = direct.toString();
+        }
+        if (text.trim().isEmpty()) {
+            String subject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+            if (subject != null) {
+                text = subject;
+            }
+        }
+        if (text.length() > 4000) {
+            text = text.substring(0, 4000);
+        }
+        return text;
+    }
+
+    private ArrayList<Uri> sharedUrisFromIntent(Intent intent) {
+        ArrayList<Uri> uris = new ArrayList<Uri>();
+        if (Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) {
+            ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (list != null) {
+                uris.addAll(list);
+            }
+        } else {
+            Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (uri != null) {
+                uris.add(uri);
+            }
+        }
+        if (uris.isEmpty() && intent.getClipData() != null) {
+            ClipData clip = intent.getClipData();
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri uri = clip.getItemAt(i).getUri();
+                if (uri != null) {
+                    uris.add(uri);
+                }
+            }
+        }
+        return uris;
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -2052,11 +2916,11 @@ public class MainActivity extends Activity implements ServerManager.Listener {
             return;
         }
         if (resultCode != RESULT_OK || data == null) {
-            Toast.makeText(this, "未授权录屏，无法开启投屏", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("未授权录屏，无法开启投屏"), Toast.LENGTH_SHORT).show();
             return;
         }
         if (!ServerManager.isRunning()) {
-            Toast.makeText(this, "请先开启共享服务", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("请先开启共享服务"), Toast.LENGTH_SHORT).show();
             return;
         }
         Intent service = new Intent(this, PhotoServerService.class);
@@ -2076,7 +2940,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
                 }
             }, 700);
         } catch (Exception e) {
-            Toast.makeText(this, "投屏启动失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("投屏启动失败：") + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -2142,7 +3006,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         pendingStart = false;
         if (!hasMediaPermission()) {
             if (shouldStart) {
-                Toast.makeText(this, "需要允许访问图片、视频或音频，才能共享手机媒体", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, tr("需要允许访问图片、视频或音频，才能共享手机媒体"), Toast.LENGTH_LONG).show();
             }
             refreshUi();
             return;
@@ -2153,7 +3017,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
     }
 
     private void startServer() {
-        statusText.setText("正在开启…");
+        statusText.setText(tr("正在开启…"));
         Intent intent = new Intent(this, PhotoServerService.class);
         try {
             if (Build.VERSION.SDK_INT >= 26) {
@@ -2162,7 +3026,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
                 startService(intent);
             }
         } catch (Exception e) {
-            Toast.makeText(this, "启动失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("启动失败：") + e.getMessage(), Toast.LENGTH_LONG).show();
         }
         handler.postDelayed(new Runnable() {
             @Override
@@ -2178,13 +3042,13 @@ public class MainActivity extends Activity implements ServerManager.Listener {
     private void copyUrl() {
         String url = ServerManager.getUrl();
         if (url == null || url.isEmpty()) {
-            Toast.makeText(this, "服务尚未开启", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("服务尚未开启"), Toast.LENGTH_SHORT).show();
             return;
         }
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText("Kizuna 地址", url));
-            Toast.makeText(this, "地址已复制", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("地址已复制"), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -2213,10 +3077,10 @@ public class MainActivity extends Activity implements ServerManager.Listener {
 
         GradientDrawable dot = new GradientDrawable();
         dot.setShape(GradientDrawable.OVAL);
-        dot.setColor(running ? COLOR_SUCCESS : 0xFFC3CBD9);
+        dot.setColor(running ? COLOR_SUCCESS : COLOR_OFFLINE);
         statusDot.setBackground(dot);
 
-        statusText.setText(running ? "服务已开启，等待电脑访问" : "服务未开启");
+        statusText.setText(tr(running ? "服务已开启，等待电脑访问" : "服务未开启"));
         statusText.setTextColor(running ? COLOR_SUCCESS : COLOR_TEXT);
 
         int port = ServerManager.getPort();
@@ -2238,27 +3102,27 @@ public class MainActivity extends Activity implements ServerManager.Listener {
                 }
                 urlHint.setText(sb.toString());
             } else {
-                urlHint.setText("在电脑浏览器地址栏输入上面的地址（同一 Wi-Fi 下）");
+                urlHint.setText(tr("在电脑浏览器地址栏输入上面的地址（同一 Wi-Fi 下）"));
             }
         } else {
             urlText.setText("—");
-            urlText.setTextColor(0xFFB4BECF);
+            urlText.setTextColor(COLOR_HINT);
             String err = ServerManager.getLastError();
             if (err != null && !err.isEmpty()) {
                 urlHint.setTextColor(COLOR_DANGER);
-                urlHint.setText("启动失败：" + err + "。请再点一次「开启共享」重试");
+                urlHint.setText(tr("启动失败：" + err + "。请再点一次「开启共享」重试"));
             } else {
                 urlHint.setTextColor(COLOR_MUTED);
-                urlHint.setText("开启后，确保电脑与手机连接同一个 Wi-Fi（或手机热点）");
+                urlHint.setText(tr("开启后，确保电脑与手机连接同一个 Wi-Fi（或手机热点）"));
             }
         }
 
         if (running) {
-            primaryBtn.setText("停止共享");
+            primaryBtn.setText(tr("停止共享"));
             primaryBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33000000),
                     roundRect(COLOR_DARK_BTN, 14), null));
         } else {
-            primaryBtn.setText("开启共享");
+            primaryBtn.setText(tr("开启共享"));
             primaryBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF),
                     roundRect(COLOR_ACCENT, 14), null));
         }
@@ -2269,7 +3133,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
 
     private void renderLogs() {
         if (logs.isEmpty()) {
-            logText.setText("暂无动态。\n电脑打开网页后，这里会显示上传、下载、删除等记录。");
+            logText.setText(tr("暂无动态。\n电脑打开网页后，这里会显示上传、下载、删除等记录。"));
             return;
         }
         StringBuilder sb = new StringBuilder();
@@ -2290,6 +3154,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
             refreshChat(false);
         } else if (currentTab == 2) {
             refreshSettingsPage();
+            refreshDeviceList();
         }
     }
 
@@ -2300,6 +3165,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
         while (logs.size() > 6) {
             logs.remove(logs.size() - 1);
         }
+        AppLog.add(this, message);
         renderLogs();
     }
 
@@ -2311,7 +3177,7 @@ public class MainActivity extends Activity implements ServerManager.Listener {
 
     private TextView text(String content, float sp, int color, boolean bold) {
         TextView tv = new TextView(this);
-        tv.setText(content);
+        tv.setText(content == null ? "" : tr(content));
         tv.setTextSize(sp);
         tv.setTextColor(color);
         if (bold) {

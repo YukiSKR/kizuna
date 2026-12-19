@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-lang="__KIZUNA_LANG__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -1119,6 +1119,24 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 12.5px;
   }
+  .dash-endpoints { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+  .dash-https-link { color: #2e7d5b; background: #e6f6ed; text-decoration: none; }
+  .dash-https-link:hover { background: #d7efe2; }
+  .clipboard-history { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .clipboard-history-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .clipboard-history-head h3 { margin: 0; }
+  .clipboard-history-list { display: flex; flex-direction: column; gap: 8px; max-height: 310px; overflow: auto; }
+  .clipboard-history-item {
+    width: 100%; text-align: left; border: 1px solid var(--line); border-radius: 12px;
+    background: var(--input); color: var(--text); padding: 9px 10px; cursor: pointer;
+  }
+  .clipboard-history-item:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .clipboard-history-text {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    font-size: 12.5px; line-height: 1.55; word-break: break-all;
+  }
+  .clipboard-history-meta { display: flex; justify-content: space-between; gap: 8px; margin-top: 5px; color: var(--muted); font-size: 11px; }
+  .clipboard-history-empty { color: var(--muted); font-size: 12px; line-height: 1.6; padding: 8px 0; }
 
   .board-back {
     height: 28px;
@@ -1978,6 +1996,7 @@
     .chat-compose-meta { font-size: 10px; }
   }
 </style>
+<script src="/i18n.js"></script>
 </head>
 <body data-view="home">
 
@@ -2157,7 +2176,10 @@
         <strong>局域网直连</strong>
         <span>浏览器直接连接手机，不需要数据线和账号</span>
       </div>
-      <span id="dashEndpoint" class="dash-endpoint"></span>
+      <div class="dash-endpoints">
+        <span id="dashEndpoint" class="dash-endpoint"></span>
+        <a id="dashHttpsLink" class="dash-endpoint dash-https-link" hidden target="_blank" rel="noopener" title="HTTP 剪贴板受限时可用 HTTPS 地址打开；自签名证书首次需手动信任">HTTPS 方式打开</a>
+      </div>
     </div>
   </section>
 
@@ -2405,7 +2427,17 @@
           <li>Android 10 及以上系统限制后台读取剪贴板，手机离开前台后只显示最近一次缓存。</li>
           <li>浏览器通过局域网 HTTP 访问时可能限制剪贴板 API；「读取电脑剪贴板」不可用时，请用 Ctrl+V 粘贴，或在复制后手动 Ctrl+C。</li>
           <li>只同步纯文本，不传输图片、文件或富文本格式。</li>
+          <li>如果浏览器在 HTTP 下限制剪贴板 API，可点首页的「HTTPS 方式打开」（自签名证书，首次访问需手动信任）。</li>
         </ol>
+        <div class="clipboard-history">
+          <div class="clipboard-history-head">
+            <h3>历史记录</h3>
+            <button type="button" id="clipboardHistoryClearBtn" class="btn ghost small">清空历史</button>
+          </div>
+          <div id="clipboardHistoryList" class="clipboard-history-list">
+            <div class="clipboard-history-empty">暂无剪贴板历史</div>
+          </div>
+        </div>
       </aside>
     </div>
   </section>
@@ -2798,7 +2830,7 @@
     },
     clipboard: {
       source: '', updatedAt: 0, max: 200000, dirty: false, lastSynced: '',
-      loading: false, sending: false
+      loading: false, sending: false, history: []
     },
     adb: {
       statusLoaded: false, loading: false, busy: '', available: true, running: false,
@@ -2857,6 +2889,9 @@
     clipboardCopyBtn: $('clipboardCopyBtn'),
     clipboardReadPcBtn: $('clipboardReadPcBtn'),
     clipboardClearBtn: $('clipboardClearBtn'),
+    clipboardHistoryList: $('clipboardHistoryList'),
+    clipboardHistoryClearBtn: $('clipboardHistoryClearBtn'),
+    dashHttpsLink: $('dashHttpsLink'),
     chatToolBtn: $('chatToolBtn'),
     chatBackBtn: $('chatBackBtn'),
     chatStatePill: $('chatStatePill'),
@@ -6483,6 +6518,77 @@
     return ['已读取手机剪贴板', 'ok'];
   }
 
+  function clipboardHistoryLabel(source) {
+    if (source === 'computer') return '电脑';
+    if (source === 'cache') return '缓存';
+    return '手机';
+  }
+
+  function renderClipboardHistory(history) {
+    var s = state.clipboard;
+    s.history = Array.isArray(history) ? history.slice(0, 50) : [];
+    if (!els.clipboardHistoryList) return;
+    els.clipboardHistoryList.textContent = '';
+    if (!s.history.length) {
+      var empty = document.createElement('div');
+      empty.className = 'clipboard-history-empty';
+      empty.textContent = '暂无剪贴板历史';
+      els.clipboardHistoryList.appendChild(empty);
+      return;
+    }
+    s.history.forEach(function (item) {
+      if (!item || typeof item.text !== 'string') return;
+      var text = item.text;
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'clipboard-history-item';
+      var preview = document.createElement('div');
+      preview.className = 'clipboard-history-text';
+      preview.textContent = text.replace(/\s+/g, ' ').trim() || '（空白）';
+      var meta = document.createElement('div');
+      meta.className = 'clipboard-history-meta';
+      var label = document.createElement('span');
+      label.textContent = clipboardHistoryLabel(item.source);
+      var time = document.createElement('span');
+      time.textContent = formatToolTime(item.time);
+      meta.appendChild(label);
+      meta.appendChild(time);
+      button.appendChild(preview);
+      button.appendChild(meta);
+      button.addEventListener('click', function () {
+        els.clipboardEditor.value = text;
+        s.dirty = text !== s.lastSynced;
+        if (s.dirty) {
+          setToolPill(els.clipboardStatePill, '编辑中 · 待发送', 'warn');
+        } else {
+          var info = clipboardSourceInfo(item.source, text);
+          setToolPill(els.clipboardStatePill, info[0], info[1]);
+        }
+        updateClipboardMeta();
+        toast('已载入历史记录，点击「发送到手机」即可同步', 'info', 1800);
+      });
+      els.clipboardHistoryList.appendChild(button);
+    });
+  }
+
+  function clearClipboardHistory() {
+    if (!state.clipboard.history.length) {
+      toast('暂无剪贴板历史', 'info');
+      return;
+    }
+    if (!window.confirm('清空所有剪贴板历史？当前编辑框内容不会受影响。')) return;
+    api('/api/clipboard/clear', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'clear' })
+    }).then(function (d) {
+      renderClipboardHistory(d && d.history);
+      toast('剪贴板历史已清空', 'success', 1600);
+    }).catch(function (err) {
+      toast('清空历史失败：' + ((err && err.message) || '未知错误'), 'error');
+    });
+  }
+
   function formatToolTime(ms) {
     if (!ms) return '';
     var d = new Date(Number(ms));
@@ -6528,6 +6634,7 @@
         s.dirty = false;
       }
       s.source = d.source || '';
+      renderClipboardHistory(d.history || []);
       if (s.dirty) {
         setToolPill(els.clipboardStatePill, '有未发送的修改', 'warn');
       } else {
@@ -6603,6 +6710,7 @@
       }
       s.dirty = false;
       s.source = d.source || 'computer';
+      renderClipboardHistory(d.history || s.history);
       var info = clipboardSourceInfo(s.source, els.clipboardEditor.value);
       setToolPill(els.clipboardStatePill, info[0], info[1]);
       updateClipboardMeta();
@@ -7259,6 +7367,7 @@
   });
   els.clipboardReadPcBtn.addEventListener('click', readComputerClipboard);
   els.clipboardClearBtn.addEventListener('click', clearClipboardEditor);
+  els.clipboardHistoryClearBtn.addEventListener('click', clearClipboardHistory);
   els.clipboardEditor.addEventListener('input', function () {
     state.clipboard.dirty = els.clipboardEditor.value !== state.clipboard.lastSynced;
     if (state.clipboard.dirty) setToolPill(els.clipboardStatePill, '编辑中 · 待发送', 'warn');
@@ -7329,6 +7438,22 @@
   function loadInfo() {
     els.dashEndpoint.textContent = location.origin;
     return api('/api/info').then(function (info) {
+      if (info && info.language && window.KizunaI18n) {
+        var serverLang = info.language;
+        if (window.KizunaI18n.getLang() !== serverLang &&
+            !new URLSearchParams(location.search).has('lang')) {
+          try {
+            var lastReload = Number(sessionStorage.getItem('kizuna_lang_reload') || 0);
+            if (Date.now() - lastReload > 3000) {
+              sessionStorage.setItem('kizuna_lang_reload', String(Date.now()));
+              location.reload();
+            }
+          } catch (e) {
+            location.reload();
+          }
+          return;
+        }
+      }
       if (info.device) els.deviceTitle.textContent = info.device;
       else if (info.brand) els.deviceTitle.textContent = info.brand;
       var parts = [];
@@ -7341,6 +7466,14 @@
       if (info.audios != null) state.counts.audio = info.audios;
       if (info.files != null) state.counts.file = info.files;
       updateTabCounts();
+      var https = info && info.https_url ? String(info.https_url) : '';
+      if (https && https !== location.origin && els.dashHttpsLink) {
+        els.dashHttpsLink.href = https;
+        els.dashHttpsLink.title = 'HTTPS 方式打开：' + https + '（自签名证书，首次需手动信任）';
+        els.dashHttpsLink.hidden = false;
+      } else if (els.dashHttpsLink) {
+        els.dashHttpsLink.hidden = true;
+      }
     }).catch(function () {
       els.deviceLine.textContent = '正在连接手机…';
     });

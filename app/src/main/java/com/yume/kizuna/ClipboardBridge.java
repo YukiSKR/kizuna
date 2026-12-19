@@ -7,6 +7,9 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -23,6 +26,8 @@ public final class ClipboardBridge {
     private static final String PREFS = "Kizuna_clipboard";
     private static final String KEY_TEXT = "text";
     private static final String KEY_AT = "updated_at";
+    private static final String KEY_HISTORY = "history";
+    private static final int MAX_HISTORY = 50;
 
     private ClipboardBridge() {
     }
@@ -32,7 +37,7 @@ public final class ClipboardBridge {
         final Context app = context.getApplicationContext();
         String text = readSystem(app);
         if (text != null) {
-            putCache(app, text);
+            putCache(app, text, "phone");
         }
     }
 
@@ -85,7 +90,7 @@ public final class ClipboardBridge {
         final Context app = context.getApplicationContext();
         String live = readSystem(app);
         if (live != null) {
-            putCache(app, live);
+            putCache(app, live, "phone");
             return live;
         }
         return cached(app);
@@ -140,11 +145,60 @@ public final class ClipboardBridge {
             throw new Exception("系统剪贴板不可用");
         }
         cm.setPrimaryClip(ClipData.newPlainText("Kizuna", value));
-        putCache(app, value);
+        putCache(app, value, "computer");
     }
 
-    private static void putCache(Context app, String text) {
+    private static synchronized void putCache(Context app, String text, String source) {
         SharedPreferences sp = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         sp.edit().putString(KEY_TEXT, text).putLong(KEY_AT, System.currentTimeMillis()).apply();
+        recordHistory(sp, text, source);
+    }
+
+    private static void recordHistory(SharedPreferences sp, String text, String source) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        try {
+            JSONArray history = readHistory(sp);
+            String last = history.length() > 0 ? history.optJSONObject(0).optString("text", "") : "";
+            if (last.equals(text)) {
+                return;
+            }
+            JSONObject item = new JSONObject();
+            item.put("text", text);
+            item.put("source", source == null ? "phone" : source);
+            item.put("time", System.currentTimeMillis());
+            JSONArray next = new JSONArray();
+            next.put(item);
+            for (int i = 0; i < history.length() && next.length() < MAX_HISTORY; i++) {
+                next.put(history.get(i));
+            }
+            sp.edit().putString(KEY_HISTORY, next.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static JSONArray readHistory(SharedPreferences sp) {
+        String raw = sp.getString(KEY_HISTORY, "");
+        if (raw == null || raw.isEmpty()) {
+            return new JSONArray();
+        }
+        try {
+            return new JSONArray(raw);
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    /** 剪贴板历史，按时间倒序，最多 50 条。 */
+    public static JSONArray history(Context context) {
+        SharedPreferences sp = context.getApplicationContext()
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        return readHistory(sp);
+    }
+
+    public static void clearHistory(Context context) {
+        context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().remove(KEY_HISTORY).apply();
     }
 }

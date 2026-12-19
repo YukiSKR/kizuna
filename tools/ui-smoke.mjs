@@ -354,7 +354,7 @@ async function main() {
       `${search.names.join(' / ')} · ${search.count}`);
     await cdp.screenshot('13-global-search.png');
     await cdp.eval(`(() => { const i = document.getElementById('searchInput'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await sleep(600);
+    await sleep(1400);
     const searchExit = await cdp.eval(`({ view: document.body.dataset.view, hidden: document.getElementById('searchView').hidden, tiles: document.querySelectorAll('#grid .tile').length })`);
     check('清空搜索后回到之前的图片板块', searchExit.view === 'board' && searchExit.hidden && searchExit.tiles > 0,
       `view=${searchExit.view} tiles=${searchExit.tiles}`);
@@ -503,7 +503,7 @@ async function main() {
       i.value = '';
       i.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
-    await sleep(1000);
+    await sleep(1500);
     const scopedCleared = await cdp.eval(`({
       rows: document.querySelectorAll('#filesGrid .file-row').length,
       crumbs: Array.from(document.querySelectorAll('#fileCrumbs .crumb-btn')).map(function (e) { return e.innerText; }),
@@ -766,6 +766,24 @@ async function main() {
     })()`);
     check('从电脑发送剪贴板内容到手机', clipSent.server === 'Hikari 剪贴板测试' && clipSent.editor === 'Hikari 剪贴板测试' &&
       /已发送到手机剪贴板/.test(clipSent.toast) && clipSent.pill.indexOf('电脑写入') >= 0, clipSent.pill);
+    const clipHistory = await cdp.eval(`({
+      items: document.querySelectorAll('#clipboardHistoryList .clipboard-history-item').length,
+      first: (document.querySelector('#clipboardHistoryList .clipboard-history-item') || {}).innerText || ''
+    })`);
+    check('剪贴板历史显示并记录最新内容', clipHistory.items > 0 && /剪贴板测试/.test(clipHistory.first),
+      `历史 ${clipHistory.items} 条`);
+    await cdp.screenshot('18b-clipboard-history.png');
+    await cdp.eval(`(() => { window.confirm = function () { return true; }; document.getElementById('clipboardHistoryClearBtn').click(); })()`);
+    await sleep(700);
+    const clipHistoryCleared = await cdp.eval(`(async () => {
+      const d = await (await fetch('/api/clipboard')).json();
+      return {
+        items: document.querySelectorAll('#clipboardHistoryList .clipboard-history-item').length,
+        server: Array.isArray(d.history) ? d.history.length : -1
+      };
+    })()`);
+    check('清空剪贴板历史', clipHistoryCleared.items === 0 && clipHistoryCleared.server === 0,
+      `本地 ${clipHistoryCleared.items} 条 / 服务端 ${clipHistoryCleared.server} 条`);
     await cdp.screenshot('18-clipboard-view.png');
     await cdp.eval(`document.getElementById('clipboardBackBtn').click()`);
     await sleep(400);

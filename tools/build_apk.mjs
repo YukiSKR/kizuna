@@ -22,7 +22,7 @@ const TOOLS = path.join(ROOT, '.buildtools');
 const WORK = path.join(os.tmpdir(), 'Kizuna-apk-build');
 const DIST = path.join(ROOT, 'dist');
 
-const VERSION_NAME = '1.1';
+const VERSION_NAME = '1.2';
 const OUTPUT_APK = path.join(DIST, `Kizuna-${VERSION_NAME}.apk`);
 const KEYSTORE = path.join(TOOLS, 'Kizuna.keystore');
 const STORE_PASS = 'Kizuna123';

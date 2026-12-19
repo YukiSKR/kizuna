@@ -27,6 +27,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const INDEX_HTML = path.join(ROOT, 'app', 'src', 'main', 'assets', 'web', 'index.html');
 const PAIR_HTML = path.join(ROOT, 'app', 'src', 'main', 'assets', 'web', 'pair.html');
+const I18N_JS = path.join(ROOT, 'app', 'src', 'main', 'assets', 'web', 'i18n.js');
 
 const args = process.argv.slice(2);
 function argValue(flag, fallback) {
@@ -49,6 +50,8 @@ const PAIR_COOKIE_MAX_AGE = 315360000;
 const PAIR_CODE_TTL_MS = 5 * 60 * 1000;
 const PAIR_MAX_ATTEMPTS = 5;
 const PAIR_MAX_PENDING = 32;
+const PREVIEW_LANG_RAW = String(argValue('--lang', process.env.KIZUNA_LANG || 'zh-CN')).replace('_', '-');
+const PREVIEW_LANG = ['zh-CN', 'zh-TW', 'en', 'ja'].includes(PREVIEW_LANG_RAW) ? PREVIEW_LANG_RAW : 'zh-CN';
 if (PAIR_CODE_FIXED && !/^\d{6}$/.test(PAIR_CODE_FIXED)) {
   throw new Error('--pair-code 必须是 6 位数字');
 }
@@ -66,6 +69,16 @@ const previewClipboard = {
   readable: true,
   updatedAt: Date.now()
 };
+const previewClipboardHistory = [
+  { text: previewClipboard.text, source: 'phone', time: previewClipboard.updatedAt }
+];
+function recordPreviewClipboard(text, source) {
+  if (!text) return;
+  const existing = previewClipboardHistory.findIndex((item) => item.text === text);
+  if (existing >= 0) previewClipboardHistory.splice(existing, 1);
+  previewClipboardHistory.unshift({ text, source: source || 'phone', time: Date.now() });
+  if (previewClipboardHistory.length > 50) previewClipboardHistory.length = 50;
+}
 const previewAdb = {
   available: true, running: true, granted: false, connected: false,
   permissionRequested: false, mode: 'shizuku', uid: 0, shizukuVersion: 'v13.1.5',
@@ -961,22 +974,38 @@ async function handleRequest(req, res) {
     return res.end(buf);
   }
   if (pathname === '/api/health') return sendJson(res, 200, { ok: true, port: PORT });
+  if (pathname === '/i18n.js') {
+    if (!isGet) return sendJson(res, 405, errorObj('不支持的请求方法'));
+    let buf;
+    try {
+      buf = await fsp.readFile(I18N_JS);
+    } catch {
+      return sendJson(res, 404, errorObj('i18n asset not found'));
+    }
+    res.writeHead(200, {
+      'Content-Type': 'application/javascript; charset=utf-8',
+      'Content-Length': buf.length,
+      'Cache-Control': 'no-store'
+    });
+    return res.end(method === 'HEAD' ? undefined : buf);
+  }
 
   if (pathname === '/pair' || pathname === '/pair.html') {
     if (!isGet) return sendJson(res, 405, errorObj('不支持的请求方法'));
     if (paired) return sendRedirect(res, '/');
     const client = resolvePairClient(req);
     ensurePendingPair(client.cid, req.socket.remoteAddress);
-    const html = await fsp.readFile(PAIR_HTML);
+    const html = (await fsp.readFile(PAIR_HTML, 'utf8')).replace('__KIZUNA_LANG__', PREVIEW_LANG);
+    const htmlBuf = Buffer.from(html, 'utf8');
     const headers = {
       'Content-Type': 'text/html; charset=utf-8',
-      'Content-Length': html.length,
+      'Content-Length': htmlBuf.length,
       'Cache-Control': 'no-store',
       'X-Frame-Options': 'DENY'
     };
     if (client.setCookie) headers['Set-Cookie'] = client.setCookie;
     res.writeHead(200, headers);
-    return res.end(method === 'HEAD' ? undefined : html);
+    return res.end(method === 'HEAD' ? undefined : htmlBuf);
   }
 
   if (pathname === '/api/pair') {
@@ -1018,9 +1047,10 @@ async function handleRequest(req, res) {
       ensurePendingPair(client.cid, req.socket.remoteAddress);
       return sendRedirect(res, '/pair', client.setCookie ? { 'Set-Cookie': client.setCookie } : {});
     }
-    const html = await fsp.readFile(INDEX_HTML);
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': html.length, 'Cache-Control': 'no-store' });
-    return res.end(method === 'HEAD' ? undefined : html);
+    const html = (await fsp.readFile(INDEX_HTML, 'utf8')).replace('__KIZUNA_LANG__', PREVIEW_LANG);
+    const htmlBuf = Buffer.from(html, 'utf8');
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': htmlBuf.length, 'Cache-Control': 'no-store' });
+    return res.end(method === 'HEAD' ? undefined : htmlBuf);
   }
 
   if (!paired) {
@@ -1035,11 +1065,13 @@ async function handleRequest(req, res) {
     const audios = await listMediaFiles('audio');
     const files = await countNonMediaFiles();
     return sendJson(res, 200, {
-    app: 'Kizuna', version: '1.1（PC 预览模式）',
+    app: 'Kizuna', version: '1.2（PC 预览模式）',
       device: `PC 预览模式 · ${os.hostname()}`,
       brand: '', android: '',
       photos: photos.length, videos: videos.length, audios: audios.length, files, port: PORT,
-      url: `http://localhost:${PORT}`
+      url: `http://localhost:${PORT}`,
+      https_url: '',
+      language: PREVIEW_LANG
     });
   }
 
@@ -1571,17 +1603,24 @@ async function handleRequest(req, res) {
     }
   }
 
-  if (pathname === '/api/clipboard') {
+  if (pathname === '/api/clipboard' || pathname === '/api/clipboard/clear') {
     if (method === 'GET' || method === 'HEAD') {
+      if (pathname === '/api/clipboard/clear') return sendJson(res, 405, errorObj('不支持的请求方法'));
       return sendJson(res, 200, {
         ok: true, text: previewClipboard.text, length: previewClipboard.text.length,
         source: previewClipboard.source, readable: previewClipboard.readable,
-        updatedAt: previewClipboard.updatedAt, max: CLIPBOARD_MAX
+        updatedAt: previewClipboard.updatedAt, max: CLIPBOARD_MAX,
+        history: previewClipboardHistory
       });
     }
     if (method !== 'POST') return sendJson(res, 405, errorObj('不支持的请求方法'));
     try {
       const payload = JSON.parse((await readBody(req, 2 * 1024 * 1024)).toString('utf8') || '{}');
+      if (pathname === '/api/clipboard/clear' || payload.action === 'clear') {
+        previewClipboardHistory.length = 0;
+        logEvent('清空了剪贴板历史（预览）');
+        return sendJson(res, 200, { ok: true, history: [] });
+      }
       if (typeof payload.text !== 'string') return sendJson(res, 400, errorObj('请求体需要包含 text 字段'));
       if (payload.text.length > CLIPBOARD_MAX) {
         return sendJson(res, 400, errorObj(`剪贴板内容过长（最多 ${CLIPBOARD_MAX} 个字符）`));
@@ -1590,10 +1629,12 @@ async function handleRequest(req, res) {
       previewClipboard.source = 'computer';
       previewClipboard.readable = true;
       previewClipboard.updatedAt = Date.now();
+      recordPreviewClipboard(payload.text, 'computer');
       logEvent('电脑更新了手机剪贴板（预览）');
       return sendJson(res, 200, {
         ok: true, text: previewClipboard.text, length: previewClipboard.text.length,
-        source: 'computer', updatedAt: previewClipboard.updatedAt
+        source: 'computer', updatedAt: previewClipboard.updatedAt,
+        history: previewClipboardHistory
       });
     } catch (e) {
       return sendJson(res, 400, errorObj('请求格式错误'));

@@ -30,6 +30,7 @@ public final class ServerManager {
 
     private static PhotoServer server;
     private static String url = "";
+    private static String httpsUrl = "";
     private static String lastError = "";
     private static List<String> altUrls = Collections.emptyList();
 
@@ -83,6 +84,7 @@ public final class ServerManager {
             // 否则 Android 会抛 NetworkOnMainThreadException 导致服务启动失败。
             final boolean[] ok = new boolean[]{false};
             final String[] startedUrl = new String[]{""};
+            final String[] startedHttpsUrl = new String[]{""};
             final List<String> startedAlts = new ArrayList<String>();
             final String[] startedError = new String[]{""};
             Thread starter = new Thread(new Runnable() {
@@ -94,6 +96,9 @@ public final class ServerManager {
                             List<String> ips = NetUtils.getLocalIps();
                             String host = ips.isEmpty() ? "127.0.0.1" : ips.get(0);
                             startedUrl[0] = "http://" + host + ":" + s.getPort();
+                            if (s.getHttpsPort() > 0) {
+                                startedHttpsUrl[0] = "https://" + host + ":" + s.getHttpsPort();
+                            }
                             for (int i = 1; i < ips.size(); i++) {
                                 startedAlts.add("http://" + ips.get(i) + ":" + s.getPort());
                             }
@@ -130,6 +135,7 @@ public final class ServerManager {
 
             server = s;
             url = startedUrl[0];
+            httpsUrl = startedHttpsUrl[0];
             altUrls = startedAlts;
             notifyChanged();
             return true;
@@ -143,6 +149,7 @@ public final class ServerManager {
                 server = null;
             }
             url = "";
+            httpsUrl = "";
             lastError = "";
             altUrls = Collections.emptyList();
         }
@@ -155,6 +162,10 @@ public final class ServerManager {
 
     public static String getUrl() {
         return url;
+    }
+
+    public static String getHttpsUrl() {
+        return httpsUrl == null ? "" : httpsUrl;
     }
 
     public static int getPort() {

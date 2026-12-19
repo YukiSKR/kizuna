@@ -24,6 +24,7 @@ import java.net.Socket;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -32,6 +33,10 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
 
 /**
  * 手机端的局域网 HTTP 服务：负责提供网页、相册列表、缩略图、原图、上传、删除、打包下载。
@@ -61,11 +66,15 @@ final class PhotoServer {
     private final AtomicInteger activeClients = new AtomicInteger(0);
 
     private ServerSocket serverSocket;
+    private SSLServerSocket httpsServerSocket;
     private Thread acceptThread;
+    private Thread httpsAcceptThread;
     private volatile boolean running;
     private int port;
+    private int httpsPort;
     private byte[] indexHtml;
     private byte[] pairHtml;
+    private byte[] i18nJs;
     private long lastOpenEventAt;
     private long lastScreenEventAt;
     private long lastScreenStreamEventAt;
@@ -142,7 +151,68 @@ final class PhotoServer {
             }
         }, "Kizuna-accept");
         acceptThread.start();
+        startHttps(base);
         return true;
+    }
+
+    private void startHttps(int httpBase) {
+        try {
+            KeyStore ks = KeyStore.getInstance("PKCS12");
+            InputStream in = ctx.getAssets().open("kizuna_https.p12");
+            try {
+                ks.load(in, "kizuna".toCharArray());
+            } finally {
+                in.close();
+            }
+            KeyManagerFactory kmf = KeyManagerFactory.getInstance(
+                    KeyManagerFactory.getDefaultAlgorithm());
+            kmf.init(ks, "kizuna".toCharArray());
+            SSLContext ssl = SSLContext.getInstance("TLS");
+            ssl.init(kmf.getKeyManagers(), null, null);
+            int tries = Math.min(PORT_TRIES, 65536 - httpBase - 1);
+            for (int p = httpBase + 1; p <= httpBase + tries; p++) {
+                SSLServerSocket ss = null;
+                try {
+                    ss = (SSLServerSocket) ssl.getServerSocketFactory().createServerSocket();
+                    ss.setReuseAddress(true);
+                    ss.bind(new InetSocketAddress(p));
+                    httpsServerSocket = ss;
+                    httpsPort = p;
+                    break;
+                } catch (Throwable e) {
+                    if (ss != null) {
+                        try {
+                            ss.close();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            }
+            if (httpsServerSocket != null) {
+                httpsAcceptThread = new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        while (running) {
+                            try {
+                                final SSLSocket socket = (SSLSocket) httpsServerSocket.accept();
+                                pool.execute(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        handle(socket);
+                                    }
+                                });
+                            } catch (Exception e) {
+                                if (!running) break;
+                            }
+                        }
+                    }
+                }, "Kizuna-accept-tls");
+                httpsAcceptThread.start();
+            }
+        } catch (Throwable e) {
+            httpsPort = 0;
+            Log.w(TAG, "HTTPS 启动失败: " + e.getMessage());
+        }
     }
 
     String getLastError() {
@@ -157,7 +227,14 @@ final class PhotoServer {
             }
         } catch (Exception ignored) {
         }
+        try {
+            if (httpsServerSocket != null) {
+                httpsServerSocket.close();
+            }
+        } catch (Exception ignored) {
+        }
         serverSocket = null;
+        httpsServerSocket = null;
         pool.shutdownNow();
     }
 
@@ -167,6 +244,10 @@ final class PhotoServer {
 
     int getPort() {
         return port;
+    }
+
+    int getHttpsPort() {
+        return httpsPort;
     }
 
     private void acceptLoop() {
@@ -277,7 +358,8 @@ final class PhotoServer {
         boolean isGet = "GET".equals(method) || "HEAD".equals(method);
         boolean isHead = "HEAD".equals(method);
         String authToken = cookieValue(headers, PairingManager.COOKIE_AUTH);
-        boolean paired = pairing.isPaired(authToken);
+        PairingManager.Device device = pairing.authenticate(authToken, remoteIp);
+        boolean paired = device != null;
 
         // ---- 无需配对即可访问的资源
         if (path.equals("/favicon.ico")) {
@@ -289,7 +371,19 @@ final class PhotoServer {
             JSONObject o = new JSONObject();
             o.put("ok", true);
             o.put("port", port);
+            if (httpsPort > 0) {
+                o.put("https_port", httpsPort);
+            }
             sendJson(out, 200, o);
+            return;
+        }
+        if (path.equals("/i18n.js")) {
+            if (!isGet) {
+                sendJson(out, 405, error("不支持的请求方法"));
+                return;
+            }
+            sendBytes(out, 200, "application/javascript; charset=utf-8", i18nJs(),
+                    "Cache-Control: no-store\r\n", isHead);
             return;
         }
         if (path.equals("/pair") || path.equals("/pair.html")) {
@@ -311,7 +405,7 @@ final class PhotoServer {
                 sendJson(out, 400, error("配对会话无效，请刷新页面重试"));
                 return;
             }
-            sendBytes(out, 200, "text/html; charset=utf-8", pairHtml(),
+            sendBytes(out, 200, "text/html; charset=utf-8", localizedHtml(pairHtml()),
                     extra + "Cache-Control: no-store\r\n", isHead);
             return;
         }
@@ -349,7 +443,7 @@ final class PhotoServer {
                 lastOpenEventAt = now;
                 emit("电脑打开了相册页面");
             }
-            sendBytes(out, 200, "text/html; charset=utf-8", indexHtml(), "Cache-Control: no-store\r\n", isHead);
+            sendBytes(out, 200, "text/html; charset=utf-8", localizedHtml(indexHtml()), "Cache-Control: no-store\r\n", isHead);
             return;
         }
 
@@ -370,7 +464,7 @@ final class PhotoServer {
             }
             JSONObject info = new JSONObject();
             info.put("app", "Kizuna");
-        info.put("version", "1.1");
+        info.put("version", "1.2");
             info.put("device", Build.MODEL);
             info.put("brand", Build.BRAND);
             info.put("android", Build.VERSION.RELEASE);
@@ -380,7 +474,39 @@ final class PhotoServer {
             info.put("files", FileLibrary.countNonMedia(ctx));
             info.put("port", port);
             info.put("url", "http://" + NetUtils.getLocalIp() + ":" + port);
+            if (httpsPort > 0) {
+                info.put("https_url", "https://" + NetUtils.getLocalIp() + ":" + httpsPort);
+                info.put("https_port", httpsPort);
+            }
+            info.put("client_name", device.name);
+            info.put("permissions", device.toPermissionsJson());
+            info.put("language", appLanguage());
             sendJson(out, 200, info);
+            return;
+        }
+
+        // 网页在线心跳：认证时已经刷新 lastSeenAt，这里只需返回成功
+        if (path.equals("/api/presence")) {
+            if (!isGet) {
+                sendJson(out, 405, error("不支持的请求方法"));
+                return;
+            }
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("online", true);
+            o.put("serverTime", System.currentTimeMillis());
+            sendJson(out, 200, o);
+            return;
+        }
+
+        // 按设备权限拦截接口；网页本身与 /api/info、/api/presence 始终可访问
+        String requiredScope = requiredScope(path);
+        if (requiredScope != null && !hasAnyScope(device, requiredScope)) {
+            String firstScope = requiredScope.split("\\|")[0];
+            JSONObject denied = error("当前设备没有「" + PairingManager.permissionLabel(firstScope)
+                    + "」权限，请在手机的服务页设备管理中开启");
+            denied.put("permission_required", firstScope);
+            sendJson(out, 403, denied);
             return;
         }
 
@@ -963,8 +1089,8 @@ final class PhotoServer {
         }
 
         // ---- 剪贴板共享
-        if (path.equals("/api/clipboard")) {
-            handleClipboardApi(method, body, out);
+        if (path.equals("/api/clipboard") || path.equals("/api/clipboard/clear")) {
+            handleClipboardApi(method, path, body, out);
             return;
         }
 
@@ -1026,7 +1152,8 @@ final class PhotoServer {
         sendJson(out, 404, error("接口不存在：" + path));
     }
 
-    private void handleClipboardApi(String method, InputStream body, OutputStream out) throws Exception {
+    private void handleClipboardApi(String method, String path, InputStream body, OutputStream out)
+            throws Exception {
         if ("GET".equals(method) || "HEAD".equals(method)) {
             String live = ClipboardBridge.readSystem(ctx);
             String text = live != null ? live : ClipboardBridge.cached(ctx);
@@ -1042,6 +1169,7 @@ final class PhotoServer {
             o.put("readable", readable);
             o.put("updatedAt", ClipboardBridge.cachedAt(ctx));
             o.put("max", ClipboardBridge.MAX_TEXT);
+            o.put("history", ClipboardBridge.history(ctx));
             sendJson(out, 200, o);
             return;
         }
@@ -1050,6 +1178,15 @@ final class PhotoServer {
             return;
         }
         JSONObject payload = readJsonObject(body);
+        if (path.endsWith("/clear")
+                || (payload != null && "clear".equals(payload.optString("action", "")))) {
+            ClipboardBridge.clearHistory(ctx);
+            JSONObject cleared = new JSONObject();
+            cleared.put("ok", true);
+            cleared.put("history", new JSONArray());
+            sendJson(out, 200, cleared);
+            return;
+        }
         if (payload == null || !payload.has("text")) {
             sendJson(out, 400, error("请求体需要包含 text 字段"));
             return;
@@ -1069,6 +1206,7 @@ final class PhotoServer {
         o.put("length", text.length());
         o.put("source", "computer");
         o.put("updatedAt", ClipboardBridge.cachedAt(ctx));
+        o.put("history", ClipboardBridge.history(ctx));
         sendJson(out, 200, o);
         emit("电脑更新了手机剪贴板");
     }
@@ -1346,7 +1484,8 @@ final class PhotoServer {
             sendJson(out, 400, err);
             return;
         }
-        PairingManager.VerifyResult result = pairing.verify(cid, code);
+        PairingManager.VerifyResult result = pairing.verify(cid, code, remoteIp,
+                headers.get("user-agent"));
         if (!result.ok) {
             JSONObject err = error(result.error);
             err.put("attemptsRemaining", result.attemptsRemaining);
@@ -1849,6 +1988,34 @@ final class PhotoServer {
         return pairHtml;
     }
 
+    private byte[] i18nJs() throws IOException {
+        if (i18nJs == null) {
+            InputStream is = ctx.getAssets().open("web/i18n.js");
+            try {
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                PhotoStore.copyN(is, bos, -1);
+                i18nJs = bos.toByteArray();
+            } finally {
+                try {
+                    is.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return i18nJs;
+    }
+
+    private String appLanguage() {
+        return Localizer.normalize(ctx.getSharedPreferences("Kizuna", Context.MODE_PRIVATE)
+                .getString("language", "zh-CN"));
+    }
+
+    private byte[] localizedHtml(byte[] raw) {
+        String html = new String(raw, StandardCharsets.UTF_8)
+                .replace("__KIZUNA_LANG__", appLanguage());
+        return html.getBytes(StandardCharsets.UTF_8);
+    }
+
     private static String readText(InputStream body, int maxBytes) throws IOException {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         byte[] buf = new byte[1024];
@@ -1933,6 +2100,50 @@ final class PhotoServer {
             }
         }
         return map;
+    }
+
+    /**
+     * 返回接口所需权限；多个权限用 | 分隔表示满足任意一个即可。
+     * 网页、/api/info、/api/presence 不受单独权限限制。
+     */
+    private static String requiredScope(String path) {
+        if (path == null || path.isEmpty()) return null;
+        if (path.equals("/api/info") || path.equals("/api/presence")
+                || path.equals("/api/health") || path.equals("/api/pair")) {
+            return null;
+        }
+        if (path.startsWith("/api/files") || path.startsWith("/api/search")) {
+            return PairingManager.SCOPE_FILES;
+        }
+        if (path.startsWith("/api/file") || path.startsWith("/api/file-download")
+                || path.startsWith("/api/file-thumb")) {
+            return PairingManager.SCOPE_FILES + "|" + PairingManager.SCOPE_CHAT;
+        }
+        if (path.startsWith("/api/chat")) {
+            return PairingManager.SCOPE_CHAT;
+        }
+        if (path.startsWith("/api/screen")) {
+            return PairingManager.SCOPE_SCREEN;
+        }
+        if (path.startsWith("/api/clipboard") || path.startsWith("/api/adb")) {
+            return PairingManager.SCOPE_TOOLS;
+        }
+        if (path.startsWith("/api/photos") || path.startsWith("/api/thumb/")
+                || path.startsWith("/api/photo/") || path.startsWith("/api/download/")
+                || path.startsWith("/api/zip") || path.startsWith("/api/delete")
+                || path.equals("/api/upload") || path.startsWith("/api/media")) {
+            return PairingManager.SCOPE_MEDIA;
+        }
+        return null;
+    }
+
+    private static boolean hasAnyScope(PairingManager.Device device, String spec) {
+        for (String scope : spec.split("\\|")) {
+            if (device.has(scope)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static long parseId(String raw) {
